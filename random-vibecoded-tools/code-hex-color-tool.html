@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hex Color Finder</title>
+<style>
+  :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  body { max-width: 1000px; margin: 40px auto; padding: 0 20px; }
+  h1 { font-size: 1.35rem; margin: 0 0 8px; }
+  p { color: GrayText; margin: 0 0 18px; }
+  .editor { position: relative; height: min(55vh, 520px); min-height: 230px; border: 1px solid #8888; border-radius: 9px; overflow: hidden; background: Canvas; }
+  .editor textarea, .highlight-layer {
+    position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 14px;
+    border: 0; font: 13px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;
+    white-space: pre-wrap; overflow-wrap: break-word; tab-size: 4;
+  }
+  .editor textarea { z-index: 2; resize: none; outline: none; color: transparent; -webkit-text-fill-color: transparent; caret-color: CanvasText; background: transparent; overflow: auto; }
+  .editor textarea::selection { background: #6688cc66; -webkit-text-fill-color: transparent; }
+  .highlight-layer { z-index: 1; overflow: hidden; color: CanvasText; pointer-events: none; overflow-wrap: break-word; }
+  .highlight-layer mark { color: inherit; background: transparent; border-radius: 2px; }
+  .highlight-layer mark.active { background: #ffd54a; color: #171717; outline: 1px solid #d39b00; }
+  .palette { display: flex; flex-wrap: wrap; gap: 12px; padding: 18px 2px; align-items: center; }
+  .swatch { width: 38px; height: 38px; border: 2px solid color-mix(in srgb, CanvasText 35%, transparent); border-radius: 50%; padding: 0; cursor: pointer; position: relative; box-shadow: 0 1px 4px #0003; }
+  .swatch:hover, .swatch:focus-visible, .swatch.active { outline: 3px solid Highlight; outline-offset: 3px; }
+  .swatch::after { content: attr(data-color); position: absolute; top: 43px; left: 50%; transform: translateX(-50%); font: 11px ui-monospace, monospace; white-space: nowrap; color: CanvasText; opacity: .8; }
+  .empty { color: GrayText; font-size: .9rem; padding: 3px 0; }
+  .meta { margin-left: auto; color: GrayText; font-size: .85rem; }
+  @media (max-width: 550px) { body { margin-top: 22px; } .meta { width: 100%; margin: 0; } }
+</style>
+</head>
+<body>
+  <h1>Hex Color Finder</h1>
+  <p>Paste code below. Hover a swatch to highlight its occurrences; click it to choose a replacement.</p>
+
+  <div class="editor">
+    <pre class="highlight-layer" aria-hidden="true"><code id="highlight"></code></pre>
+    <textarea id="source" spellcheck="false" wrap="soft" aria-label="Paste code here" placeholder="Paste code containing hex colors…"></textarea>
+  </div>
+
+  <div class="palette" id="palette" aria-label="Detected colors">
+    <span class="empty" id="empty">No hex colors detected.</span>
+    <span class="meta" id="count"></span>
+  </div>
+
+<script>
+(() => {
+  const textarea = document.querySelector('#source');
+  const highlight = document.querySelector('#highlight');
+  const palette = document.querySelector('#palette');
+  const empty = document.querySelector('#empty');
+  const count = document.querySelector('#count');
+  let activeColor = null;
+  let colors = [];
+
+  // Match CSS-style #RGB, #RGBA, #RRGGBB and #RRGGBBAA tokens.
+  const colorPattern = /(?<![\w-])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?![\w-])/gi;
+
+  function findColors(text) {
+    const seen = new Set();
+    const found = [];
+    for (const match of text.matchAll(colorPattern)) {
+      const value = match[0];
+      const key = value.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        found.push(value);
+      }
+    }
+    return found;
+  }
+
+  function escapeHTML(value) {
+    return value.replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[c]);
+  }
+
+  function renderHighlight() {
+    const text = textarea.value;
+    let output = '';
+    let last = 0;
+    for (const match of text.matchAll(colorPattern)) {
+      output += escapeHTML(text.slice(last, match.index));
+      const token = match[0];
+      const active = activeColor && token.toLowerCase() === activeColor.toLowerCase();
+      output += `<mark${active ? ' class="active"' : ''}>${escapeHTML(token)}</mark>`;
+      last = match.index + token.length;
+    }
+    output += escapeHTML(text.slice(last));
+    // A trailing newline keeps the overlay's scroll height aligned with the textarea.
+    highlight.innerHTML = output + (text.endsWith('\n') ? ' ' : '');
+    highlight.parentElement.scrollTop = textarea.scrollTop;
+    highlight.parentElement.scrollLeft = textarea.scrollLeft;
+  }
+
+  function colorToPicker(value) {
+    let hex = value.slice(1);
+    if (hex.length === 3 || hex.length === 4) hex = [...hex.slice(0, 3)].map(c => c + c).join('');
+    if (hex.length === 8) hex = hex.slice(0, 6); // Native color inputs do not support alpha.
+    return '#' + hex.slice(0, 6);
+  }
+
+  function renderPalette() {
+    palette.querySelectorAll('.swatch').forEach(el => el.remove());
+    colors = findColors(textarea.value);
+    empty.hidden = colors.length > 0;
+    count.textContent = colors.length ? `${colors.length} unique ${colors.length === 1 ? 'color' : 'colors'}` : '';
+    for (const color of colors) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'swatch' + (activeColor?.toLowerCase() === color.toLowerCase() ? ' active' : '');
+      button.style.backgroundColor = color;
+      button.dataset.color = color;
+      button.title = `${color} — hover to highlight, click to replace`;
+      button.setAttribute('aria-label', `Edit ${color}`);
+      button.addEventListener('mouseenter', () => { activeColor = color; renderHighlight(); });
+      button.addEventListener('mouseleave', () => { activeColor = null; renderHighlight(); });
+      button.addEventListener('focus', () => { activeColor = color; renderHighlight(); });
+      button.addEventListener('blur', () => { activeColor = null; renderHighlight(); });
+      button.addEventListener('click', () => {
+        const picker = document.createElement('input');
+        picker.type = 'color';
+        picker.value = colorToPicker(color);
+        picker.tabIndex = -1;
+        picker.style.cssText = 'position:fixed;left:-100px;top:-100px;opacity:0';
+        document.body.append(picker);
+        picker.addEventListener('input', () => {
+          const replacement = picker.value;
+          const escaped = color.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          textarea.value = textarea.value.replace(new RegExp(escaped, 'gi'), replacement);
+          update();
+        });
+        picker.addEventListener('change', () => picker.remove());
+        picker.addEventListener('blur', () => picker.remove(), { once: true });
+        picker.click();
+      });
+      palette.insertBefore(button, count);
+    }
+  }
+
+  function update() {
+    renderPalette();
+    renderHighlight();
+  }
+
+  textarea.addEventListener('input', update);
+  textarea.addEventListener('scroll', () => {
+    highlight.parentElement.scrollTop = textarea.scrollTop;
+    highlight.parentElement.scrollLeft = textarea.scrollLeft;
+  });
+  textarea.addEventListener('keydown', event => {
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      const start = textarea.selectionStart, end = textarea.selectionEnd;
+      textarea.setRangeText('    ', start, end, 'end');
+      update();
+    }
+  });
+  update();
+})();
+</script>
+</body>
+</html>

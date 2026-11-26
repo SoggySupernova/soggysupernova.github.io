@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>White Noise</title>
+</head>
+<body>
+  <button id="play" type="button">Play</button>
+
+  <script>
+    const button = document.getElementById("play");
+    let audioContext = null;
+    let source = null;
+
+    button.addEventListener("click", async () => {
+      if (source) {
+        source.stop();
+        source.disconnect();
+        source = null;
+        button.textContent = "Play";
+        return;
+      }
+
+      audioContext ??= new AudioContext();
+      if (audioContext.state === "suspended") {
+        await audioContext.resume();
+      }
+
+      const sampleRate = audioContext.sampleRate;
+      const buffer = audioContext.createBuffer(1, sampleRate, sampleRate);
+      const samples = buffer.getChannelData(0);
+
+      for (let i = 0; i < samples.length; i++) {
+        samples[i] = Math.random() * 2 - 1;
+      }
+
+      source = audioContext.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      source.connect(audioContext.destination);
+      source.start();
+      button.textContent = "Stop";
+    });
+  </script>
+</body>
+</html>

@@ -319,6 +319,7 @@
           <div class="stat-row"><span class="k">lower error</span><span class="v" id="mVerdict">—</span></div>
           <div class="stat-row"><span class="k">tile residual (varies)</span><span class="v" id="mResid">—</span></div>
           <div class="stat-row"><span class="k">uniform part</span><span class="v" id="mResidMean">—</span></div>
+          <div class="stat-row"><span class="k">after tile correction</span><span class="v" id="mResidAfter">—</span></div>
           <div class="stat-row"><span class="k">tiles needed?</span><span class="v" id="mResidVerdict">—</span></div>
         </div>
 
@@ -383,13 +384,22 @@
         </div>
         <div class="field" style="margin-top:16px">
           <label for="sharpAmt">Sharpen<span class="val" id="sharpAmtVal">0.00</span></label>
-          <input type="range" id="sharpAmt" min="0" max="3" step="0.05" value="0">
+          <input type="range" id="sharpAmt" min="0" max="6" step="0.05" value="0">
         </div>
         <div class="field">
           <label for="sharpRadius">Sharpen radius<span class="val" id="sharpRadiusVal">0.50 px</span></label>
           <input type="range" id="sharpRadius" min="0.2" max="2" step="0.05" value="0.5">
         </div>
         <p class="note">Unsharp mask applied to the display only; the stack itself is unchanged. The radius is in input pixels, so it means the same thing at 1× and 2×. Start at 0.5 and raise the amount until halos appear around edges.</p>
+        <div class="field" style="margin-top:16px">
+          <label for="deblurSigma">Deblur blur size<span class="val" id="deblurSigmaVal">1.00 px</span></label>
+          <input type="range" id="deblurSigma" min="0.3" max="2" step="0.05" value="1">
+        </div>
+        <div class="field">
+          <label for="deblurIters">Deblur strength<span class="val" id="deblurItersVal">off</span></label>
+          <input type="range" id="deblurIters" min="0" max="8" step="1" value="0">
+        </div>
+        <p class="note">Richardson-Lucy deconvolution, display only. Unlike the unsharp mask it models the blur and undoes it, so edges get steeper instead of just higher contrast. Set the blur size to roughly how soft the source looks (its edge softness in input pixels), then raise the strength: it is iterations per refresh and keeps refining while the picture is idle. It replaces the unsharp mask while on. Too strong shows ringing and noise.</p>
       </div>
 
       <div>
@@ -404,8 +414,14 @@
           <select id="resampleSel">
             <option value="1" selected>Bicubic (Catmull-Rom)</option>
             <option value="0">Bilinear</option>
+            <option value="2">Gaussian kernel (sharper, needs many frames)</option>
           </select>
         </div>
+        <div class="field">
+          <label for="kernelSigma">Gaussian kernel width<span class="val" id="kernelSigmaVal">0.30 px</span></label>
+          <input type="range" id="kernelSigma" min="0.15" max="0.7" step="0.01" value="0.3">
+        </div>
+        <p class="note">The Gaussian kernel places every input pixel at its true sub-pixel position and averages by distance, instead of interpolating each frame first. It is sharper than bicubic once enough frames with different sub-pixel offsets have arrived (tens), and patchy before that. Smaller is sharper but needs more frames.</p>
       </div>
 
       <div>
@@ -520,12 +536,19 @@
   const tileFlowChk = document.getElementById('tileFlow');
   const resampleSel = document.getElementById('resampleSel');
   const statFlow = document.getElementById('statFlow');
+  const deblurSigmaInput = document.getElementById('deblurSigma');
+  const deblurSigmaVal = document.getElementById('deblurSigmaVal');
+  const deblurItersInput = document.getElementById('deblurIters');
+  const deblurItersVal = document.getElementById('deblurItersVal');
+  const kernelSigmaInput = document.getElementById('kernelSigma');
+  const kernelSigmaVal = document.getElementById('kernelSigmaVal');
   const residCanvas = document.getElementById('residCanvas');
   const residCtx = residCanvas.getContext('2d');
   const btnResidual = document.getElementById('btnResidual');
   const mResid = document.getElementById('mResid');
   const mResidMean = document.getElementById('mResidMean');
   const mResidVerdict = document.getElementById('mResidVerdict');
+  const mResidAfter = document.getElementById('mResidAfter');
 
   const trackDot = document.getElementById('trackDot');
   const trackLabel = document.getElementById('trackLabel');
@@ -603,6 +626,7 @@
     uniform sampler2D uFlow;   // per-tile residual shift, video px, image space (rows top to bottom)
     uniform int uFlowOn;
     uniform int uCubic;
+    uniform float uKernelSigma;
     in vec2 vUV;
     out vec4 fragColor;
 
@@ -646,12 +670,38 @@
         fragColor = prev;
         return;
       }
-      vec3 samp = uCubic == 1 ? sampleCatmullRom(uVideo, videoUV, uVideoSize) : texture(uVideo, videoUV).rgb;
+      vec3 samp;
+      float kw = 1.0;
+      if(uCubic == 2){
+        // Gaussian-weighted gather over the 4x4 nearest input pixels; the weight sum is kept so
+        // samples that land between pixel centers count for less (normalized convolution).
+        ivec2 b = ivec2(floor(q - 0.5));
+        ivec2 sz = ivec2(uVideoSize);
+        float k = -0.5 / (uKernelSigma * uKernelSigma);
+        vec3 sacc = vec3(0.0);
+        float ws = 0.0;
+        for(int j = -1; j <= 2; j++){
+          for(int i = -1; i <= 2; i++){
+            ivec2 t = b + ivec2(i, j);
+            vec2 d = vec2(t) + 0.5 - q;
+            float wg = exp(k * dot(d, d));
+            ivec2 tc = clamp(t, ivec2(0), sz - 1);
+            sacc += wg * texelFetch(uVideo, ivec2(tc.x, sz.y - 1 - tc.y), 0).rgb;
+            ws += wg;
+          }
+        }
+        samp = sacc / max(ws, 1e-6);
+        kw = ws;
+      } else if(uCubic == 1){
+        samp = sampleCatmullRom(uVideo, videoUV, uVideoSize);
+      } else {
+        samp = texture(uVideo, videoUV).rgb;
+      }
       vec3 refColor = prev.a > 0.0005 ? prev.rgb / prev.a : samp;
       float diff = length(samp - refColor);
       float w = max(uMinWeight, exp(-(diff*diff) / (2.0 * uSigma * uSigma)));
-      vec3 newSum = prev.rgb * uDecay + samp * w;
-      float newWeight = prev.a * uDecay + w;
+      vec3 newSum = prev.rgb * uDecay + samp * (w * kw);
+      float newWeight = prev.a * uDecay + w * kw;
       fragColor = vec4(newSum, newWeight);
     }
   `;
@@ -659,6 +709,8 @@
   const DISPLAY_FRAG_SRC = `#version 300 es
     precision highp float;
     uniform sampler2D uAccum;
+    uniform sampler2D uDeb;      // Richardson-Lucy estimate (rgb, a = validity)
+    uniform int uDebOn;
     uniform sampler2D uBlur;     // blurred copy of the stacked color (rgb premultiplied by weight in a)
     uniform float uSharpAmt;
     uniform int uViewMode;
@@ -672,6 +724,10 @@
         return;
       }
       vec3 color = acc.rgb / acc.a;
+      if(uDebOn == 1){
+        vec4 e = texture(uDeb, vUV);
+        if(e.a > 0.5) color = clamp(e.rgb, 0.0, 1.0);
+      }
       if(uSharpAmt > 0.0){
         vec4 b = texture(uBlur, vUV);
         if(b.a > 0.0005) color = clamp(color + uSharpAmt * (color - b.rgb / b.a), 0.0, 1.0);
@@ -710,6 +766,8 @@
         vec4 t = texture(uSrc, vUV + uStep * float(i));
         if(uFromAccum == 1){
           if(t.a > 0.0005){ sum += w * (t.rgb / t.a); wsum += w; }
+        } else if(uFromAccum == 2){
+          sum += w * t.rgb * t.a; wsum += w * t.a;      // plain color + validity mask in alpha
         } else {
           sum += w * t.rgb; wsum += w * t.a;
         }
@@ -721,6 +779,49 @@
   const accumProgram = linkProgram(VERT_SRC, ACCUM_FRAG_SRC);
   const displayProgram = linkProgram(VERT_SRC, DISPLAY_FRAG_SRC);
   const blurProgram = linkProgram(VERT_SRC, BLUR_FRAG_SRC);
+
+  // Richardson-Lucy:  E <- E * ( PSF (x) ( O / (PSF (x) E) ) ), PSF a symmetric Gaussian.
+  // Images carry the color in rgb and a validity mask in alpha, so unfilled pixels are ignored.
+  const NORM_FRAG_SRC = `#version 300 es
+    precision highp float;
+    uniform sampler2D uAccum;
+    in vec2 vUV;
+    out vec4 fragColor;
+    void main(){
+      vec4 a = texture(uAccum, vUV);
+      fragColor = a.a > 0.0005 ? vec4(a.rgb / a.a, 1.0) : vec4(0.0);
+    }
+  `;
+  const RATIO_FRAG_SRC = `#version 300 es
+    precision highp float;
+    uniform sampler2D uObs;
+    uniform sampler2D uBlurred;   // premultiplied blur of the estimate (rgb sum, a weight)
+    in vec2 vUV;
+    out vec4 fragColor;
+    void main(){
+      vec4 o = texture(uObs, vUV);
+      vec4 b = texture(uBlurred, vUV);
+      vec3 bc = b.a > 0.0005 ? b.rgb / b.a : o.rgb;
+      vec3 r = clamp(o.rgb / max(bc, vec3(0.004)), 0.2, 5.0);
+      fragColor = vec4(r, o.a);
+    }
+  `;
+  const UPDATE_FRAG_SRC = `#version 300 es
+    precision highp float;
+    uniform sampler2D uEst;
+    uniform sampler2D uCorr;      // premultiplied blur of the ratio
+    in vec2 vUV;
+    out vec4 fragColor;
+    void main(){
+      vec4 e = texture(uEst, vUV);
+      vec4 c = texture(uCorr, vUV);
+      vec3 cc = c.a > 0.0005 ? c.rgb / c.a : vec3(1.0);
+      fragColor = vec4(clamp(e.rgb * cc, 0.0, 1.5), e.a);
+    }
+  `;
+  const normProgram = linkProgram(VERT_SRC, NORM_FRAG_SRC);
+  const ratioProgram = linkProgram(VERT_SRC, RATIO_FRAG_SRC);
+  const updateProgram = linkProgram(VERT_SRC, UPDATE_FRAG_SRC);
 
   const quadVAO = gl.createVertexArray();
   gl.bindVertexArray(quadVAO);
@@ -750,6 +851,7 @@
     uFlow: gl.getUniformLocation(accumProgram, 'uFlow'),
     uFlowOn: gl.getUniformLocation(accumProgram, 'uFlowOn'),
     uCubic: gl.getUniformLocation(accumProgram, 'uCubic'),
+    uKernelSigma: gl.getUniformLocation(accumProgram, 'uKernelSigma'),
   };
 
   // Per-tile flow field: a tiny RG16F texture, bilinearly interpolated by the GPU.
@@ -768,6 +870,8 @@
     uConfNorm: gl.getUniformLocation(displayProgram, 'uConfNorm'),
     uBlur: gl.getUniformLocation(displayProgram, 'uBlur'),
     uSharpAmt: gl.getUniformLocation(displayProgram, 'uSharpAmt'),
+    uDeb: gl.getUniformLocation(displayProgram, 'uDeb'),
+    uDebOn: gl.getUniformLocation(displayProgram, 'uDebOn'),
   };
   const blurUniforms = {
     uSrc: gl.getUniformLocation(blurProgram, 'uSrc'),
@@ -830,6 +934,14 @@
   let sharpAmt = parseFloat(sharpAmtInput.value);        // display-only unsharp amount
   let sharpRadius = parseFloat(sharpRadiusInput.value);  // unsharp sigma, in input pixels
   let sharpTargets = null;                               // created lazily, only when sharpening
+  let deblurSigma = parseFloat(deblurSigmaInput.value);  // PSF sigma, input px
+  let deblurIters = parseInt(deblurItersInput.value, 10);// RL iterations per refresh (0 = off)
+  let deblur = null;                                     // Richardson-Lucy targets, created lazily
+  let deblurDirty = true;                                // accumulator changed since the observation was taken
+  let deblurNeedInit = true;                             // estimate must restart from the observation
+  let deblurIdle = false;                                // an idle refinement tick is scheduled
+  let lastAccumTs = 0;
+  const DEBLUR_CAP = 60;                                 // total iterations per accumulator state, then stop
 
   let mode = 'auto';          // 'auto' | 'manual'
   let manualDirty = true;     // readouts need a refresh
@@ -878,6 +990,7 @@
     canvasWrap.style.aspectRatio = (videoW / videoH).toFixed(4);
 
     freeSharpTargets();
+    freeDeblur();
     if(targets){
       gl.deleteTexture(targets[0].tex); gl.deleteFramebuffer(targets[0].fbo);
       gl.deleteTexture(targets[1].tex); gl.deleteFramebuffer(targets[1].fbo);
@@ -915,6 +1028,7 @@
     refWork = null;
     prevEst = null;
     refFineS = null; prevFlow = null; currentFlow = null; flowStat = null;
+    deblurNeedInit = true; deblurDirty = true;
     offsetTrail.length = 0;
     setStatus('idle', 0);
     manualReset();
@@ -1329,6 +1443,7 @@
     gl.uniform1f(accumUniforms.uSigma, (mode === 'manual' && uniformChk.checked) ? 1000.0 : sigma);
     gl.uniform1f(accumUniforms.uMinWeight, 0.03);
     gl.uniform1i(accumUniforms.uCubic, parseInt(resampleSel.value, 10));
+    gl.uniform1f(accumUniforms.uKernelSigma, parseFloat(kernelSigmaInput.value));
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, flowTex);
     if(flow){
@@ -1342,6 +1457,8 @@
     drawQuad();
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     pingIndex = 1 - pingIndex;
+    deblurDirty = true;
+    lastAccumTs = performance.now();
   }
 
   function freeSharpTargets(){
@@ -1369,10 +1486,77 @@
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
+  function freeDeblur(){
+    if(!deblur) return;
+    const all = [deblur.O, deblur.E[0], deblur.E[1], deblur.T[0], deblur.T[1]];
+    for(const t of all){ gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); }
+    deblur = null;
+  }
+  function ensureDeblur(){
+    if(deblur && deblur.w === accumW && deblur.h === accumH) return;
+    freeDeblur();
+    const mk = () => createAccumTarget(accumW, accumH);
+    deblur = { w: accumW, h: accumH, O: mk(), E: [mk(), mk()], T: [mk(), mk()], idx: 0, total: 0 };
+    deblurNeedInit = true;
+    deblurDirty = true;
+  }
+  // one full-screen pass of `prog` into `dst`, textures bound to units 0.. in order
+  function fullPass(prog, dst, texs, names){
+    gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
+    gl.viewport(0, 0, accumW, accumH);
+    gl.useProgram(prog);
+    for(let i = 0; i < texs.length; i++){
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.bindTexture(gl.TEXTURE_2D, texs[i]);
+      gl.uniform1i(gl.getUniformLocation(prog, names[i]), i);
+    }
+    drawQuad();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+  // Runs `iters` Richardson-Lucy iterations, warm-started from the previous estimate, and
+  // returns the texture holding it. While the accumulator is unchanged it stops after
+  // DEBLUR_CAP iterations.
+  function runDeblur(iters){
+    ensureDeblur();
+    const acc = targets[pingIndex];
+    if(deblurDirty){
+      fullPass(normProgram, deblur.O, [acc.tex], ['uAccum']);
+      if(deblurNeedInit){
+        fullPass(normProgram, deblur.E[deblur.idx], [acc.tex], ['uAccum']);
+        deblurNeedInit = false;
+      }
+      deblurDirty = false;
+      deblur.total = 0;
+    }
+    if(deblur.total < DEBLUR_CAP){
+      const sigma = Math.max(0.2, deblurSigma * (accumW / videoW));
+      const radius = Math.min(12, Math.ceil(3 * sigma));
+      const sx = 1 / accumW, sy = 1 / accumH;
+      const T0 = deblur.T[0], T1 = deblur.T[1];
+      for(let k = 0; k < iters; k++){
+        const E = deblur.E[deblur.idx], En = deblur.E[1 - deblur.idx];
+        blurPass(E.tex, T0, sx, 0, sigma, radius, 2);
+        blurPass(T0.tex, T1, 0, sy, sigma, radius, 0);                 // blur of the estimate
+        fullPass(ratioProgram, T0, [deblur.O.tex, T1.tex], ['uObs', 'uBlurred']);
+        blurPass(T0.tex, T1, sx, 0, sigma, radius, 2);
+        blurPass(T1.tex, T0, 0, sy, sigma, radius, 0);                 // blur of the ratio
+        fullPass(updateProgram, En, [E.tex, T0.tex], ['uEst', 'uCorr']);
+        deblur.idx = 1 - deblur.idx;
+      }
+      deblur.total += iters;
+    }
+    glcanvas.dataset.deblurTotal = String(deblur.total);
+    return deblur.E[deblur.idx].tex;
+  }
+
   function displayPass(){
     const acc = targets[pingIndex];
     let blurTex = acc.tex;
-    const amt = floatExt ? sharpAmt : 0;
+    const wantDeblur = floatExt && deblurIters > 0;
+    const amt = (floatExt && !wantDeblur) ? sharpAmt : 0;
+    let debTex = acc.tex;
+    if(wantDeblur) debTex = runDeblur(deblurIters);
     if(amt > 0){
       ensureSharpTargets();
       const sigma = Math.max(0.2, sharpRadius * (accumW / videoW));   // input px -> output px
@@ -1389,10 +1573,30 @@
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, blurTex);
     gl.uniform1i(displayUniforms.uBlur, 1);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, debTex);
+    gl.uniform1i(displayUniforms.uDeb, 3);
+    gl.uniform1i(displayUniforms.uDebOn, wantDeblur ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE0);
     gl.uniform1f(displayUniforms.uSharpAmt, amt);
     gl.uniform1i(displayUniforms.uViewMode, viewMode);
     gl.uniform1f(displayUniforms.uConfNorm, Math.max(4, frameCounter));
     drawQuad();
+    // keep refining while the picture is idle (auto mode; manual mode redraws every animation frame)
+    if(wantDeblur && mode === 'auto' && !deblurIdle){
+      deblurIdle = true;
+      requestAnimationFrame(deblurIdleTick);
+    }
+  }
+  function deblurIdleTick(){
+    deblurIdle = false;
+    if(!(accumW && targets && deblurIters > 0 && mode === 'auto' && deblur && deblur.total < DEBLUR_CAP)) return;
+    if(performance.now() - lastAccumTs > 150){
+      displayPass();                      // reschedules itself until the cap
+    } else {
+      deblurIdle = true;                  // frames are still arriving; they refresh the display themselves
+      requestAnimationFrame(deblurIdleTick);
+    }
   }
 
   // Re-draw the stack after a display-only setting changes while no new frames arrive
@@ -1859,7 +2063,9 @@
     const heldG = grayAtSize(manual.heldCanvas, fine.w, fine.h);
     const pose = { dx: manual.x * fine.k, dy: manual.y * fine.k, th: manual.th * DEG, mg: manual.mg };
     const res = flowBetween(refS, heldG, fine.w, fine.h, pose, null);
-    return nodesToFlow(res.nodes);
+    const out = nodesToFlow(res.nodes);
+    out.nodes = res.nodes;
+    return out;
   }
 
   // ---------- residual diagnostic ----------
@@ -1869,14 +2075,39 @@
   // warped captured frame's content relative to the reference (+x right, +y down):
   // Hw(p) ~ ref(p - s).  A tile is only reported when it has enough texture.
 
-  function warpHeldToRef(held, w, h, pose){
+  // With `nodes` (a tile flow field in fine px) the sample position is p + s(p) first,
+  // exactly as the shader does it: aligned(p) = held(q(p + s(p))).
+  function warpHeldToRef(held, w, h, pose, nodes){
     const img = new Float32Array(w * h), valid = new Uint8Array(w * h);
     const cx = (w - 1) / 2, cy = (h - 1) / 2;
     const co = Math.cos(pose.th) / pose.mg, si = Math.sin(pose.th) / pose.mg;
-    for(let y = 0; y < h; y++){
-      const ry = y - cy;
+    let c0, ct, r0, rt, ns = 1;
+    if(nodes){
+      ns = w / fine.w;
+      c0 = new Int32Array(w); ct = new Float32Array(w); r0 = new Int32Array(h); rt = new Float32Array(h);
       for(let x = 0; x < w; x++){
-        const rx = x - cx;
+        let f = (x + 0.5) * nodes.cols / w - 0.5, i = Math.floor(f), t = f - i;
+        if(i < 0){ i = 0; t = 0; } else if(i >= nodes.cols - 1){ i = nodes.cols - 1; t = 0; }
+        c0[x] = i; ct[x] = t;
+      }
+      for(let y = 0; y < h; y++){
+        let f = (y + 0.5) * nodes.rows / h - 0.5, i = Math.floor(f), t = f - i;
+        if(i < 0){ i = 0; t = 0; } else if(i >= nodes.rows - 1){ i = nodes.rows - 1; t = 0; }
+        r0[y] = i; rt[y] = t;
+      }
+    }
+    for(let y = 0; y < h; y++){
+      for(let x = 0; x < w; x++){
+        let px = x, py = y;
+        if(nodes){
+          const ca = c0[x], cb = Math.min(ca + 1, nodes.cols - 1), tx = ct[x];
+          const ra = r0[y] * nodes.cols, rb = Math.min(r0[y] + 1, nodes.rows - 1) * nodes.cols, ty = rt[y];
+          const a = ra + ca, b = ra + cb, c = rb + ca, d = rb + cb;
+          const w00 = (1-tx)*(1-ty), w10 = tx*(1-ty), w01 = (1-tx)*ty, w11 = tx*ty;
+          px += ns * (nodes.sx[a]*w00 + nodes.sx[b]*w10 + nodes.sx[c]*w01 + nodes.sx[d]*w11);
+          py += ns * (nodes.sy[a]*w00 + nodes.sy[b]*w10 + nodes.sy[c]*w01 + nodes.sy[d]*w11);
+        }
+        const rx = px - cx, ry = py - cy;
         const qx = co*rx - si*ry + cx - pose.dx;
         const qy = si*rx + co*ry + cy - pose.dy;
         if(qx < 0 || qx > w - 1.001 || qy < 0 || qy > h - 1.001) continue;
@@ -1930,8 +2161,8 @@
     return out;
   }
 
-  function residualTiles(refGray, heldGray, w, h, pose, tile){
-    const hw = warpHeldToRef(heldGray, w, h, pose);
+  function residualTiles(refGray, heldGray, w, h, pose, tile, nodes){
+    const hw = warpHeldToRef(heldGray, w, h, pose, nodes);
     const Hs = smooth121(smooth121(hw.img, w, h), w, h);
     const Rs = smooth121(smooth121(refGray, w, h), w, h);
     const g = gradientImages(Rs, w, h);
@@ -2025,8 +2256,16 @@
     const rw = Math.min(videoW, 1280), rh = Math.round(videoH * rw / videoW), k = rw / videoW;
     const refG = grayAtSize(manual.refCanvas, rw, rh), heldG = grayAtSize(manual.heldCanvas, rw, rh);
     const pose = { dx: manual.x * k, dy: manual.y * k, th: manual.th * DEG, mg: manual.mg };
-    const res = residualTiles(refG, heldG, rw, rh, pose, 128);
-    manual.resid = { tiles: res.tiles, scale: 1 / k, summary: summarizeResidual(res.tiles, 1 / k) };
+    const res = residualTiles(refG, heldG, rw, rh, pose, 128, null);
+    let after = null;
+    if(tileFlowChk.checked){
+      const mf = manualFlow();
+      if(mf){
+        const r2 = residualTiles(refG, heldG, rw, rh, pose, 128, mf.nodes);
+        after = { tiles: r2.tiles, summary: summarizeResidual(r2.tiles, 1 / k), flowStat: mf.stat };
+      }
+    }
+    manual.resid = { tiles: res.tiles, scale: 1 / k, summary: summarizeResidual(res.tiles, 1 / k), after };
     manualDirty = true;
   }
 
@@ -2040,7 +2279,9 @@
     const gain = 30;
     ctx.lineWidth = 2 * px;
     ctx.lineCap = 'round';
-    for(const t of r.tiles){
+    const drawSet = (tiles, alpha) => {
+    ctx.globalAlpha = alpha;
+    for(const t of tiles){
       const x = t.cx * r.scale, y = t.cy * r.scale;
       if(!t.ok){
         ctx.fillStyle = 'rgba(170,170,170,0.75)';
@@ -2061,9 +2302,14 @@
         ctx.stroke();
       }
     }
+    ctx.globalAlpha = 1;
+    };
+    const hasAfter = !!(r.after && r.after.tiles);
+    drawSet(r.tiles, hasAfter ? 0.35 : 1);
+    if(hasAfter) drawSet(r.after.tiles, 1);
     ctx.font = (12 * px) + 'px sans-serif';
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.fillText('arrows ×' + gain + '  green < 0.15 px, amber < 0.30, red above', 8 * px, H - 8 * px);
+    ctx.fillText('arrows ×' + gain + '  green < 0.15 px, amber < 0.30, red above' + (hasAfter ? '   faded = global pose only, solid = after tiles' : ''), 8 * px, H - 8 * px);
   }
 
   function applyPreviewFilter(){
@@ -2174,10 +2420,14 @@
       mResid.textContent = rs.rmsVar.toFixed(2) + ' px rms, max ' + rs.max.toFixed(2) + ' (' + rs.n + '/' + rs.total + ' tiles)';
       mResidMean.textContent = f2(rs.mx) + ', ' + f2(rs.my) + ' px';
       mResidVerdict.textContent = residualVerdict(rs);
+      const af = manual.resid.after && manual.resid.after.summary;
+      mResidAfter.textContent = !tileFlowChk.checked ? 'tile correction is off'
+        : af ? af.rmsVar.toFixed(2) + ' px rms, max ' + af.max.toFixed(2) + '  (field itself ' + manual.resid.after.flowStat.rms.toFixed(2) + ' px rms)'
+        : '\u2014';
     } else if(manual.resid){
-      mResid.textContent = '\u2014'; mResidMean.textContent = '\u2014'; mResidVerdict.textContent = residualVerdict(null);
+      mResid.textContent = '\u2014'; mResidMean.textContent = '\u2014'; mResidVerdict.textContent = residualVerdict(null); mResidAfter.textContent = '\u2014';
     } else {
-      mResid.textContent = '\u2014'; mResidMean.textContent = '\u2014'; mResidVerdict.textContent = '\u2014';
+      mResid.textContent = '\u2014'; mResidMean.textContent = '\u2014'; mResidVerdict.textContent = '\u2014'; mResidAfter.textContent = '\u2014';
     }
     drawResidual();
 
@@ -2348,6 +2598,19 @@
   viewModeSel.addEventListener('change', () => { viewMode = parseInt(viewModeSel.value, 10); redrawDisplay(); });
   tileFlowChk.addEventListener('change', () => { refFineS = null; prevFlow = null; currentFlow = null; flowStat = null; });
   resampleSel.addEventListener('change', () => {});
+  kernelSigmaInput.addEventListener('input', () => { kernelSigmaVal.textContent = parseFloat(kernelSigmaInput.value).toFixed(2) + ' px'; });
+  deblurSigmaInput.addEventListener('input', () => {
+    deblurSigma = parseFloat(deblurSigmaInput.value);
+    deblurSigmaVal.textContent = deblurSigma.toFixed(2) + ' px';
+    if(deblur) deblur.total = 0;
+    redrawDisplay();
+  });
+  deblurItersInput.addEventListener('input', () => {
+    deblurIters = parseInt(deblurItersInput.value, 10);
+    deblurItersVal.textContent = deblurIters ? String(deblurIters) : 'off';
+    if(deblur) deblur.total = 0;
+    redrawDisplay();
+  });
   sharpAmtInput.addEventListener('input', () => {
     sharpAmt = parseFloat(sharpAmtInput.value);
     sharpAmtVal.textContent = sharpAmt.toFixed(2);

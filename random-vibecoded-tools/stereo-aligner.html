@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Stereo Pair Aligner</title>
+<style>
+  :root {
+    --bg: #111317;
+    --panel: #1b1e24;
+    --line: #2d323b;
+    --text: #e8eaee;
+    --muted: #9aa2b0;
+    --accent: #4cc2ff;
+    --accent2: #ffb454;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%;
+    background: var(--bg); color: var(--text);
+    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+  }
+  #app {
+    height: 100vh; height: 100dvh;
+    display: flex; flex-direction: column;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  header {
+    padding: 10px 14px 8px;
+    border-bottom: 1px solid var(--line);
+    flex: none;
+  }
+  header h1 { margin: 0; font-size: 17px; font-weight: 650; }
+  header p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+
+  .screen { display: none; flex: 1; min-height: 0; flex-direction: column; }
+  .screen.active { display: flex; }
+
+  /* ---------- load screen ---------- */
+  #screen-load { overflow-y: auto; padding: 14px; gap: 12px; }
+  .pick {
+    display: flex; gap: 12px; align-items: center;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; padding: 12px; cursor: pointer;
+  }
+  .pick input { display: none; }
+  .pick .thumb {
+    width: 84px; height: 64px; flex: none; border-radius: 8px;
+    background: #000 center/contain no-repeat; border: 1px solid var(--line);
+  }
+  .pick .t1 { font-weight: 600; }
+  .pick .t2 { font-size: 13px; color: var(--muted); word-break: break-all; }
+  .note { font-size: 13px; color: var(--muted); }
+
+  /* ---------- stages ---------- */
+  .stage {
+    flex: 1; min-height: 0; position: relative;
+    background: #000; display: flex;
+  }
+  .stage canvas {
+    width: 100%; height: 100%; object-fit: contain; display: block;
+  }
+  #shiftCanvas { touch-action: none; cursor: ns-resize; }
+
+  .controls {
+    flex: none; padding: 10px 14px 12px; background: var(--panel);
+    border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px;
+  }
+  .readout { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; color: var(--muted); }
+  .readout b { color: var(--text); font-size: 20px; font-variant-numeric: tabular-nums; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+
+  button, .btn {
+    appearance: none; border: 1px solid var(--line); background: #262b33; color: var(--text);
+    min-height: 46px; padding: 0 12px; border-radius: 10px; font: inherit; font-weight: 600;
+    cursor: pointer; display: inline-flex; align-items: center; justify-content: center; text-align: center;
+    touch-action: manipulation;
+  }
+  button:active { filter: brightness(1.25); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #04202e; }
+  button:disabled { opacity: .4; cursor: default; }
+
+  input[type=range] { width: 100%; height: 40px; margin: 0; accent-color: var(--accent); }
+
+  /* toggle */
+  .toggle { display: flex; gap: 12px; align-items: center; cursor: pointer; }
+  .toggle input { position: absolute; opacity: 0; pointer-events: none; }
+  .toggle .sw {
+    flex: none; width: 50px; height: 30px; border-radius: 15px; background: #3a404b;
+    position: relative; transition: background .15s;
+  }
+  .toggle .sw::after {
+    content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px;
+    border-radius: 50%; background: #fff; transition: transform .15s;
+  }
+  .toggle input:checked + .sw { background: var(--accent); }
+  .toggle input:checked + .sw::after { transform: translateX(20px); }
+  .toggle input:focus-visible + .sw { outline: 2px solid var(--accent2); outline-offset: 2px; }
+  .toggle .lbl { font-size: 14px; line-height: 1.25; }
+  .toggle .lbl small { display: block; color: var(--muted); font-size: 12px; }
+
+  .info { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .info div + div { margin-top: 2px; }
+  .c1 { color: var(--accent); }
+  .c2 { color: var(--accent2); }
+  #status { font-size: 13px; color: var(--accent2); min-height: 1em; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1 id="hTitle">Stereo Pair Aligner</h1>
+    <p id="hSub">Load two images to begin</p>
+  </header>
+
+  <!-- LOAD -->
+  <section id="screen-load" class="screen active">
+    <label class="pick">
+      <input type="file" id="file0" accept="image/*">
+      <div class="thumb" id="thumb0"></div>
+      <div><div class="t1">Image 1</div><div class="t2" id="meta0">Tap to choose…</div></div>
+    </label>
+    <label class="pick">
+      <input type="file" id="file1" accept="image/*">
+      <div class="thumb" id="thumb1"></div>
+      <div><div class="t1">Image 2</div><div class="t2" id="meta1">Tap to choose…</div></div>
+    </label>
+    <button id="startBtn" class="primary" disabled>Start aligning</button>
+    <p class="note">
+      Everything happens on your device. Images always keep their original size: rotating or shifting an image leaves black margins inside its frame instead of resizing it. This tool only aligns the images; it does not build the stereo image.
+    </p>
+  </section>
+
+  <!-- ROTATION -->
+  <section id="screen-rot" class="screen">
+    <div class="stage"><canvas id="rotCanvas"></canvas></div>
+    <div class="controls">
+      <div class="readout"><span id="rotWhich">Rotation</span><b id="angleVal">0.00°</b></div>
+      <input type="range" id="angleSlider" min="-10" max="10" step="0.05" value="0" aria-label="Rotation angle">
+      <div class="row">
+        <button id="angM">− 0.05°</button>
+        <button id="angReset">Reset</button>
+        <button id="angP">+ 0.05°</button>
+      </div>
+      <div class="row">
+        <button id="rotBack">Back</button>
+        <button id="rotNext" class="primary">Next</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- VERTICAL SHIFT -->
+  <section id="screen-shift" class="screen">
+    <div class="stage"><canvas id="shiftCanvas"></canvas></div>
+    <div class="controls">
+      <div class="readout"><span>Image 2 shift</span><b id="shiftVal">none</b></div>
+      <div class="row">
+        <button id="up10">▲ 10</button>
+        <button id="up1">▲ 1</button>
+        <button id="dn1">▼ 1</button>
+        <button id="dn10">▼ 10</button>
+        <button id="shiftReset">Reset</button>
+      </div>
+      <label class="toggle">
+        <input type="checkbox" id="matchToggle">
+        <span class="sw"></span>
+        <span class="lbl">Mirror margins on both images
+          <small>Black margins from rotating or shifting one image also appear on the other, so neither eye sees an edge where the other sees black.</small></span>
+      </label>
+      <div class="info">
+        <div class="c1" id="info0"></div>
+        <div class="c2" id="info1"></div>
+      </div>
+      <div id="status"></div>
+      <div class="row">
+        <button id="save0">Save image 1</button>
+        <button id="save1">Save image 2</button>
+      </div>
+      <div class="row">
+        <button id="shiftBack">Back</button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const MAXA = 10;          // slider range in degrees (±)
+  const PREV_MAX = 1600;    // longest side of the on-screen preview copy (export uses the originals)
+
+  const S = { imgs: [null, null], prev: [null, null], p: 1, angles: [0, 0], shift: 0, lim: 0, match: false, step: 'load' };
+
+  let raf = 0;
+  function schedule() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(); }); }
+  function getK(cv) {
+    const r = cv.getBoundingClientRect();
+    const k = Math.min(r.width / cv.width, r.height / cv.height);
+    return k > 0 && isFinite(k) ? k : 0.3;
+  }
+  const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+
+  /* ---------------- loading ---------------- */
+  function loadImage(file) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(file);
+      const el = new Image();
+      el.onload = () => res({ el, url, w: el.naturalWidth, h: el.naturalHeight, name: file.name });
+      el.onerror = () => rej(new Error('Could not read that file as an image.'));
+      el.src = url;
+    });
+  }
+  [0, 1].forEach(i => {
+    $('file' + i).addEventListener('change', async e => {
+      const f = e.target.files[0];
+      if (!f) return;
+      try {
+        const img = await loadImage(f);
+        S.imgs[i] = img;
+        $('thumb' + i).style.backgroundImage = `url("${img.url}")`;
+        $('meta' + i).textContent = `${img.name} · ${img.w}×${img.h}`;
+      } catch (err) {
+        S.imgs[i] = null;
+        $('meta' + i).textContent = err.message;
+      }
+      $('startBtn').disabled = !(S.imgs[0] && S.imgs[1]);
+    });
+  });
+
+  $('startBtn').addEventListener('click', () => {
+    const [a, b] = S.imgs;
+    S.p = Math.min(1, PREV_MAX / Math.max(a.w, a.h, b.w, b.h));
+    S.prev = S.imgs.map(img => {
+      const c = mk(Math.max(1, Math.round(img.w * S.p)), Math.max(1, Math.round(img.h * S.p)));
+      const x = c.getContext('2d');
+      x.imageSmoothingQuality = 'high';
+      x.drawImage(img.el, 0, 0, c.width, c.height);
+      return c;
+    });
+    S.angles = [0, 0]; S.shift = 0;
+    go('rot1');
+  });
+
+  /* ---------------- core compositing ----------------
+     Every image always keeps its original W×H frame. The picture is rotated about the
+     frame centre and shifted vertically inside that frame; anything uncovered is black.
+     With "mirror margins" on, the other image's uncovered area is blacked out here too. */
+  function polyPts(W, H, cx, cy, deg) {
+    const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+    return [[-W / 2, -H / 2], [W / 2, -H / 2], [W / 2, H / 2], [-W / 2, H / 2]]
+      .map(([x, y]) => [cx + x * c - y * s, cy + x * s + y * c]);
+  }
+  // srcs: [src0, src1] drawables sized to the frames at scale s. shiftPx in output pixels.
+  function compose(i, srcs, shifts, match) {
+    const src = srcs[i], W = src.width, H = src.height;
+    const c = mk(W, H), x = c.getContext('2d');
+    x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
+    x.imageSmoothingQuality = 'high';
+    x.save();
+    x.translate(W / 2, H / 2 + shifts[i]);
+    x.rotate(S.angles[i] * Math.PI / 180);
+    x.drawImage(src, -W / 2, -H / 2);
+    x.restore();
+    if (match) {
+      const j = 1 - i, oj = srcs[j];
+      const pts = polyPts(oj.width, oj.height,
+        W / 2, H / 2 + shifts[j], S.angles[j]); // frames share a centre
+      x.fillStyle = '#000';
+      x.beginPath();
+      x.rect(0, 0, W, H);
+      pts.forEach(([px, py], k) => k ? x.lineTo(px, py) : x.moveTo(px, py));
+      x.closePath();
+      x.fill('evenodd');
+    }
+    return c;
+  }
+
+  /* ---------------- navigation ---------------- */
+  function go(step) {
+    S.step = step;
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+    if (step === 'load') {
+      $('screen-load').classList.add('active');
+      $('hTitle').textContent = 'Stereo Pair Aligner';
+      $('hSub').textContent = 'Load two images to begin';
+    } else if (step === 'rot1' || step === 'rot2') {
+      const i = step === 'rot1' ? 0 : 1;
+      $('screen-rot').classList.add('active');
+      $('hTitle').textContent = 'Step 1 of 2 · Rotation';
+      $('hSub').textContent = `Image ${i + 1} of 2 — level it against the grid`;
+      $('rotWhich').textContent = `Image ${i + 1} rotation`;
+      $('rotNext').textContent = i === 0 ? 'Next: image 2' : 'Next: vertical shift';
+      const cv = $('rotCanvas');
+      cv.width = S.prev[i].width; cv.height = S.prev[i].height;
+      $('angleSlider').value = S.angles[i];
+      updateAngleLabel();
+    } else if (step === 'shift') {
+      $('screen-shift').classList.add('active');
+      $('hTitle').textContent = 'Step 2 of 2 · Vertical shift';
+      $('hSub').textContent = 'Drag up/down on the image to align image 2 over image 1';
+      const cv = $('shiftCanvas');
+      cv.width = S.prev[0].width; cv.height = S.prev[0].height;
+      S.lim = Math.floor(Math.min(S.imgs[0].h, S.imgs[1].h) / 2);
+      S.shift = Math.max(-S.lim, Math.min(S.lim, S.shift));
+      $('matchToggle').checked = S.match;
+      $('status').textContent = '';
+      updateShiftUI();
+    }
+    schedule();
+  }
+
+  $('rotBack').addEventListener('click', () => go(S.step === 'rot1' ? 'load' : 'rot1'));
+  $('rotNext').addEventListener('click', () => go(S.step === 'rot1' ? 'rot2' : 'shift'));
+  $('shiftBack').addEventListener('click', () => go('rot2'));
+
+  /* ---------------- step 1: rotation ---------------- */
+  const rotIdx = () => (S.step === 'rot1' ? 0 : 1);
+  function setAngle(v) {
+    v = Math.max(-MAXA, Math.min(MAXA, Math.round(v * 100) / 100));
+    S.angles[rotIdx()] = v;
+    $('angleSlider').value = v;
+    updateAngleLabel();
+    schedule();
+  }
+  function updateAngleLabel() {
+    const v = S.angles[S.step === 'rot2' ? 1 : 0];
+    $('angleVal').textContent = (v > 0 ? '+' : '') + v.toFixed(2) + '°';
+  }
+  $('angleSlider').addEventListener('input', e => setAngle(parseFloat(e.target.value)));
+  $('angM').addEventListener('click', () => setAngle(S.angles[rotIdx()] - 0.05));
+  $('angP').addEventListener('click', () => setAngle(S.angles[rotIdx()] + 0.05));
+  $('angReset').addEventListener('click', () => setAngle(0));
+
+  function drawGrid(ctx, W, H, k) {
+    const step = Math.max(8, Math.round(Math.min(W, H) / 10));
+    const lw = Math.max(1, 1.25 / k);
+    ctx.save();
+    ctx.lineWidth = lw;
+    ctx.strokeStyle = 'rgba(0,230,255,0.5)';
+    ctx.beginPath();
+    for (let x = W / 2 % step; x <= W; x += step) { ctx.moveTo(Math.round(x) + .5, 0); ctx.lineTo(Math.round(x) + .5, H); }
+    for (let y = H / 2 % step; y <= H; y += step) { ctx.moveTo(0, Math.round(y) + .5); ctx.lineTo(W, Math.round(y) + .5); }
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,230,0,0.85)';
+    ctx.lineWidth = lw * 1.6;
+    ctx.beginPath();
+    ctx.moveTo(W / 2, 0); ctx.lineTo(W / 2, H);
+    ctx.moveTo(0, H / 2); ctx.lineTo(W, H / 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function renderRot() {
+    const i = rotIdx(), cv = $('rotCanvas'), ctx = cv.getContext('2d');
+    const src = S.prev[i], shifts = [0, 0];
+    const frame = compose(i, i === 0 ? [src, S.prev[1]] : [S.prev[0], src], shifts, false);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(frame, 0, 0);
+    drawGrid(ctx, cv.width, cv.height, getK(cv));
+  }
+
+  /* ---------------- step 2: vertical shift ---------------- */
+  function renderShift() {
+    const cv = $('shiftCanvas'), ctx = cv.getContext('2d');
+    const sh = [0, Math.round(S.shift * S.p)];
+    const a = compose(0, S.prev, sh, S.match), b = compose(1, S.prev, sh, S.match);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.drawImage(a, 0, 0);
+    ctx.globalAlpha = 0.5;
+    ctx.drawImage(b, Math.round((cv.width - b.width) / 2), Math.round((cv.height - b.height) / 2));
+    ctx.globalAlpha = 1;
+  }
+
+  function updateShiftUI() {
+    const d = S.shift;
+    $('shiftVal').textContent = d === 0 ? 'none' : `${d > 0 ? '▼' : '▲'} ${Math.abs(d)} px`;
+    [0, 1].forEach(i => {
+      const im = S.imgs[i], bits = [];
+      if (S.angles[i]) bits.push(`rotated ${S.angles[i].toFixed(2)}°`);
+      if (i === 1 && d) bits.push(`shifted ${Math.abs(d)} px ${d > 0 ? 'down' : 'up'}`);
+      $('info' + i).textContent = `Image ${i + 1}: ${im.w}×${im.h} px (original size)` + (bits.length ? ' · ' + bits.join(', ') : '');
+    });
+  }
+  function setShift(v) {
+    S.shift = Math.max(-S.lim, Math.min(S.lim, Math.round(v)));
+    updateShiftUI(); schedule();
+  }
+  $('up10').addEventListener('click', () => setShift(S.shift - 10));
+  $('up1').addEventListener('click', () => setShift(S.shift - 1));
+  $('dn1').addEventListener('click', () => setShift(S.shift + 1));
+  $('dn10').addEventListener('click', () => setShift(S.shift + 10));
+  $('shiftReset').addEventListener('click', () => setShift(0));
+  $('matchToggle').addEventListener('change', e => { S.match = e.target.checked; schedule(); });
+
+  // Vertical-only drag: the x coordinate is never read.
+  (() => {
+    const cv = $('shiftCanvas');
+    let drag = null;
+    cv.addEventListener('pointerdown', e => {
+      drag = { y: e.clientY, shift: S.shift, id: e.pointerId };
+      cv.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    cv.addEventListener('pointermove', e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      setShift(drag.shift + (e.clientY - drag.y) / getK(cv) / S.p);
+    });
+    const end = e => { if (drag && e.pointerId === drag.id) drag = null; };
+    cv.addEventListener('pointerup', end);
+    cv.addEventListener('pointercancel', end);
+  })();
+  window.addEventListener('keydown', e => {
+    if (S.step !== 'shift') return;
+    if (e.key === 'ArrowUp') { setShift(S.shift - (e.shiftKey ? 10 : 1)); e.preventDefault(); }
+    if (e.key === 'ArrowDown') { setShift(S.shift + (e.shiftKey ? 10 : 1)); e.preventDefault(); }
+  });
+
+  /* ---------------- save aligned images (original size) ---------------- */
+  function save(i) {
+    const img = S.imgs[i], status = $('status');
+    try {
+      const srcs = S.imgs.map(m => { const c = mk(m.w, m.h); c.getContext('2d').drawImage(m.el, 0, 0); return c; });
+      const frame = compose(i, srcs, [0, S.shift], S.match);
+      frame.toBlob(blob => {
+        if (!blob) { status.textContent = `Image ${i + 1} is too large for this browser to save at full size.`; return; }
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `${img.name.replace(/\.[^.]+$/, '')}_aligned.png`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+        status.textContent = `Saved image ${i + 1} (${img.w}×${img.h}).`;
+      }, 'image/png');
+    } catch (err) {
+      status.textContent = `Image ${i + 1} is too large for this browser to save at full size.`;
+    }
+  }
+  $('save0').addEventListener('click', () => save(0));
+  $('save1').addEventListener('click', () => save(1));
+
+  function render() {
+    if (S.step === 'rot1' || S.step === 'rot2') renderRot();
+    else if (S.step === 'shift') renderShift();
+  }
+  window.addEventListener('resize', schedule);
+  window.addEventListener('orientationchange', schedule);
+})();
+</script>
+</body>
+</html>

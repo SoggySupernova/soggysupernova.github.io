@@ -1,0 +1,1861 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Acoustic Brick-Wall Band-Limited Noise Calibrator</title>
+  <style>
+    /* ==========================================================================
+       DESIGN TOKENS & RESET (Self-contained, zero external dependencies)
+       ========================================================================== */
+    :root {
+      --bg-app: #0b0f17;
+      --bg-panel: #131926;
+      --bg-panel-elevated: #1a2234;
+      --bg-input: #090d14;
+      --border-subtle: #243047;
+      --border-strong: #334463;
+      --text-primary: #f1f5f9;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+      --accent-cyan: #06b6d4;
+      --accent-cyan-glow: rgba(6, 182, 212, 0.25);
+      --accent-amber: #f59e0b;
+      --accent-amber-glow: rgba(245, 158, 11, 0.25);
+      --accent-emerald: #10b981;
+      --accent-rose: #f43f5e;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      --radius-lg: 16px;
+      --radius-md: 12px;
+      --radius-sm: 8px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      min-height: 100dvh;
+      background-color: var(--bg-app);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      line-height: 1.45;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ==========================================================================
+       LAYOUT & SHELL
+       ========================================================================== */
+    .app-container {
+      width: 100%;
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 14px 14px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    @media (min-width: 640px) {
+      .app-container {
+        padding: 24px 20px 48px;
+        gap: 18px;
+      }
+    }
+
+    /* Header */
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 4px 2px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, rgba(6, 182, 212, 0.2), rgba(245, 158, 11, 0.2));
+      border: 1px solid var(--border-strong);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--accent-cyan);
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--text-primary);
+    }
+
+    .brand-subtitle {
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border-subtle);
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background-color: var(--text-muted);
+      transition: background-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .status-badge.active {
+      color: var(--accent-emerald);
+      border-color: rgba(16, 185, 129, 0.35);
+      background: rgba(16, 185, 129, 0.08);
+    }
+
+    .status-badge.active .status-dot {
+      background-color: var(--accent-emerald);
+      box-shadow: 0 0 8px var(--accent-emerald);
+    }
+
+    /* Card / Panel */
+    .panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 16px;
+      box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.6);
+    }
+
+    @media (min-width: 640px) {
+      .panel {
+        padding: 20px;
+      }
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .panel-title {
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-secondary);
+    }
+
+    .panel-meta {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--text-muted);
+    }
+
+    /* ==========================================================================
+       SPECTRUM ANALYZER CANVAS
+       ========================================================================== */
+    .spectrum-wrapper {
+      position: relative;
+      width: 100%;
+      height: 195px;
+      background: #070a10;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+    }
+
+    @media (min-width: 640px) {
+      .spectrum-wrapper {
+        height: 235px;
+      }
+    }
+
+    #spectrumCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    .spectrum-overlay-info {
+      position: absolute;
+      top: 8px;
+      right: 10px;
+      display: flex;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .spec-pill {
+      background: rgba(11, 15, 23, 0.82);
+      backdrop-filter: blur(4px);
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      color: var(--text-secondary);
+    }
+
+    .spec-pill strong {
+      color: var(--accent-cyan);
+    }
+
+    /* ==========================================================================
+       DUAL-HANDLE LOGARITHMIC FREQUENCY SLIDER
+       ========================================================================== */
+    .freq-slider-section {
+      margin-top: 16px;
+      padding-top: 4px;
+    }
+
+    .dual-slider-container {
+      position: relative;
+      width: 100%;
+      height: 54px;
+      display: flex;
+      align-items: center;
+      user-select: none;
+      touch-action: none; /* Critical for smooth mobile dragging */
+      cursor: pointer;
+    }
+
+    .slider-track-bg {
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 10px;
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: 999px;
+    }
+
+    .slider-track-active {
+      position: absolute;
+      height: 10px;
+      background: linear-gradient(90deg, var(--accent-cyan), var(--accent-amber));
+      border-radius: 999px;
+      box-shadow: 0 0 14px var(--accent-cyan-glow);
+      pointer-events: none;
+    }
+
+    /* Large touch-friendly thumbs */
+    .slider-thumb {
+      position: absolute;
+      top: 50%;
+      width: 34px;
+      height: 34px;
+      margin-left: -17px;
+      margin-top: -17px;
+      border-radius: 50%;
+      background: var(--bg-panel-elevated);
+      border: 2.5px solid var(--accent-cyan);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65), 0 0 0 4px rgba(6, 182, 212, 0.12);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: grab;
+      touch-action: none;
+      z-index: 3;
+      transition: transform 0.1s ease, box-shadow 0.15s ease;
+    }
+
+    .slider-thumb.high {
+      border-color: var(--accent-amber);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65), 0 0 0 4px rgba(245, 158, 11, 0.12);
+    }
+
+    .slider-thumb::after {
+      content: "";
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent-cyan);
+    }
+
+    .slider-thumb.high::after {
+      background: var(--accent-amber);
+    }
+
+    .slider-thumb:active,
+    .slider-thumb.dragging {
+      cursor: grabbing;
+      transform: scale(1.14);
+      z-index: 5;
+    }
+
+    .slider-thumb.low:active,
+    .slider-thumb.low.dragging {
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.8), 0 0 0 7px var(--accent-cyan-glow);
+    }
+
+    .slider-thumb.high:active,
+    .slider-thumb.high.dragging {
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.8), 0 0 0 7px var(--accent-amber-glow);
+    }
+
+    .slider-ticks {
+      position: relative;
+      width: 100%;
+      height: 18px;
+      margin-top: 2px;
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      color: var(--text-muted);
+      pointer-events: none;
+    }
+
+    .slider-tick {
+      position: absolute;
+      transform: translateX(-50%);
+      white-space: nowrap;
+    }
+
+    .slider-tick:first-child {
+      transform: translateX(0);
+    }
+
+    .slider-tick:last-child {
+      transform: translateX(-100%);
+    }
+
+    /* ==========================================================================
+       NUMERIC FREQUENCY INPUTS & OCTAVE SHIFTING
+       ========================================================================== */
+    .freq-inputs-grid {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 10px;
+      align-items: end;
+      margin-top: 14px;
+    }
+
+    @media (max-width: 440px) {
+      .freq-inputs-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+      .band-shift-box {
+        grid-column: span 2;
+        order: 3;
+      }
+    }
+
+    .input-card {
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: border-color 0.15s ease;
+    }
+
+    .input-card:focus-within {
+      border-color: var(--accent-cyan);
+    }
+
+    .input-card.high:focus-within {
+      border-color: var(--accent-amber);
+    }
+
+    .input-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .input-label.low {
+      color: var(--accent-cyan);
+    }
+
+    .input-label.high {
+      color: var(--accent-amber);
+    }
+
+    .input-row {
+      display: flex;
+      align-items: baseline;
+      gap: 4px;
+    }
+
+    .freq-number-input {
+      width: 100%;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-size: 1.2rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      min-width: 0;
+    }
+
+    /* Hide default spin buttons for cleaner mobile UI */
+    .freq-number-input::-webkit-outer-spin-button,
+    .freq-number-input::-webkit-inner-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    .freq-number-input[type=number] {
+      -moz-appearance: textfield;
+    }
+
+    .unit-tag {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .band-shift-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .shift-label {
+      font-size: 0.65rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+    }
+
+    .shift-buttons {
+      display: flex;
+      gap: 6px;
+      width: 100%;
+      justify-content: center;
+    }
+
+    .btn-shift {
+      flex: 1;
+      min-width: 46px;
+      height: 44px;
+      background: var(--bg-panel-elevated);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-size: 0.85rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      transition: background 0.15s ease, transform 0.1s ease, border-color 0.15s ease;
+    }
+
+    .btn-shift:hover {
+      background: #232e45;
+      border-color: var(--accent-cyan);
+    }
+
+    .btn-shift:active {
+      transform: scale(0.96);
+    }
+
+    /* ==========================================================================
+       TRANSPORT, SPECTRAL SLOPE & MASTER GAIN CONTROLS
+       ========================================================================== */
+    .controls-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+
+    @media (min-width: 640px) {
+      .controls-grid {
+        grid-template-columns: 1.15fr 1fr;
+        align-items: stretch;
+      }
+    }
+
+    .play-btn {
+      width: 100%;
+      min-height: 54px;
+      border-radius: var(--radius-md);
+      border: 1px solid rgba(6, 182, 212, 0.45);
+      background: linear-gradient(135deg, #0891b2, #0284c7);
+      color: #ffffff;
+      font-family: var(--font-sans);
+      font-size: 0.98rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      box-shadow: 0 6px 20px rgba(6, 182, 212, 0.25);
+      transition: all 0.15s ease;
+    }
+
+    .play-btn:hover {
+      filter: brightness(1.08);
+    }
+
+    .play-btn:active {
+      transform: scale(0.985);
+    }
+
+    .play-btn.playing {
+      background: linear-gradient(135deg, #e11d48, #be123c);
+      border-color: rgba(244, 63, 94, 0.55);
+      box-shadow: 0 6px 20px rgba(244, 63, 94, 0.28);
+    }
+
+    /* Segmented Toggle for Spectral Profile */
+    .segmented-control {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 4px;
+      gap: 4px;
+    }
+
+    .seg-btn {
+      min-height: 40px;
+      border: none;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: var(--font-sans);
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 6px 8px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      line-height: 1.2;
+      transition: all 0.15s ease;
+    }
+
+    .seg-btn span.sub {
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      opacity: 0.75;
+      margin-top: 2px;
+    }
+
+    .seg-btn.active {
+      background: var(--bg-panel-elevated);
+      color: var(--text-primary);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+      border: 1px solid var(--border-strong);
+    }
+
+    .seg-btn.active[data-mode="white"] {
+      color: var(--accent-cyan);
+    }
+
+    .seg-btn.active[data-mode="pink"] {
+      color: var(--accent-amber);
+    }
+
+    /* Gain / Volume Box */
+    .gain-box {
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 10px;
+    }
+
+    .gain-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .gain-title {
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-secondary);
+    }
+
+    .gain-readout {
+      font-family: var(--font-mono);
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--accent-emerald);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .gain-slider-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .mute-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-panel-elevated);
+      border: 1px solid var(--border-strong);
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .mute-btn.muted {
+      color: var(--accent-rose);
+      border-color: rgba(244, 63, 94, 0.45);
+      background: rgba(244, 63, 94, 0.12);
+    }
+
+    input[type="range"].gain-range {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 8px;
+      background: var(--bg-panel-elevated);
+      border-radius: 999px;
+      outline: none;
+      border: 1px solid var(--border-subtle);
+      touch-action: none;
+    }
+
+    input[type="range"].gain-range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: var(--accent-emerald);
+      border: 2px solid #0b0f17;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+      cursor: pointer;
+    }
+
+    input[type="range"].gain-range::-moz-range-thumb {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: var(--accent-emerald);
+      border: 2px solid #0b0f17;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+      cursor: pointer;
+    }
+
+    /* ==========================================================================
+       PRESETS GRID
+       ========================================================================== */
+    .presets-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }
+
+    @media (min-width: 560px) {
+      .presets-grid {
+        grid-template-columns: repeat(3, 1fr);
+      }
+    }
+
+    .preset-btn {
+      min-height: 48px;
+      padding: 8px 10px;
+      background: var(--bg-input);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 2px;
+      transition: all 0.15s ease;
+    }
+
+    .preset-btn:hover {
+      background: var(--bg-panel-elevated);
+      border-color: var(--border-strong);
+    }
+
+    .preset-btn:active {
+      transform: scale(0.98);
+    }
+
+    .preset-btn.active {
+      background: rgba(6, 182, 212, 0.1);
+      border-color: var(--accent-cyan);
+    }
+
+    .preset-name {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .preset-range {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      color: var(--text-secondary);
+    }
+
+    /* ==========================================================================
+       TECHNICAL FOOTNOTE / DSP INFO
+       ========================================================================== */
+    .dsp-footer {
+      background: rgba(19, 25, 38, 0.55);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .dsp-footer strong {
+      color: var(--text-primary);
+    }
+  </style>
+</head>
+<body>
+  <main class="app-container">
+    <!-- Top Header -->
+    <header class="header">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 12h3l2-7 4 14 4-10 2 3h5" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">Brick-Wall Noise Calibrator</h1>
+          <p class="brand-subtitle">Exact FFT Passband Synthesis &bull; Zero Out-of-Band Energy</p>
+        </div>
+      </div>
+
+      <div id="audioStatusBadge" class="status-badge" role="status" aria-live="polite">
+        <span class="status-dot"></span>
+        <span id="audioStatusText">STANDBY</span>
+      </div>
+    </header>
+
+    <!-- Real-Time Spectrum & Passband Controls Panel -->
+    <section class="panel" aria-label="Frequency Passband and Spectrum Analyzer">
+      <div class="panel-header">
+        <span class="panel-title">Real-Time FFT Spectrum &amp; Passband</span>
+        <span id="bandwidthReadout" class="panel-meta">BW: 900 Hz (3.32 oct)</span>
+      </div>
+
+      <!-- Canvas Spectrum Analyzer -->
+      <div class="spectrum-wrapper">
+        <canvas id="spectrumCanvas"></canvas>
+        <div class="spectrum-overlay-info">
+          <div class="spec-pill">IN-BAND: <strong id="overlaySlopeLabel">WHITE (0 dB/oct)</strong></div>
+          <div class="spec-pill">OUT-OF-BAND: <strong>-&infin; dB (SILENT)</strong></div>
+        </div>
+      </div>
+
+      <!-- Dual-Handle Logarithmic Slider -->
+      <div class="freq-slider-section">
+        <div id="dualSlider" class="dual-slider-container" aria-label="Logarithmic frequency passband slider">
+          <div class="slider-track-bg"></div>
+          <div id="sliderActiveTrack" class="slider-track-active"></div>
+          <div
+            id="thumbLow"
+            class="slider-thumb low"
+            role="slider"
+            tabindex="0"
+            aria-label="Low cutoff frequency"
+            aria-valuemin="20"
+            aria-valuemax="20000"
+            aria-valuenow="100"
+          ></div>
+          <div
+            id="thumbHigh"
+            class="slider-thumb high"
+            role="slider"
+            tabindex="0"
+            aria-label="High cutoff frequency"
+            aria-valuemin="20"
+            aria-valuemax="20000"
+            aria-valuenow="1000"
+          ></div>
+        </div>
+
+        <!-- Logarithmic Frequency Scale Ticks -->
+        <div class="slider-ticks" aria-hidden="true">
+          <span class="slider-tick" style="left: 0%;">20</span>
+          <span class="slider-tick" style="left: 13.3%;">50</span>
+          <span class="slider-tick" style="left: 23.3%;">100</span>
+          <span class="slider-tick" style="left: 33.3%;">200</span>
+          <span class="slider-tick" style="left: 46.6%;">500</span>
+          <span class="slider-tick" style="left: 56.6%;">1k</span>
+          <span class="slider-tick" style="left: 66.6%;">2k</span>
+          <span class="slider-tick" style="left: 79.9%;">5k</span>
+          <span class="slider-tick" style="left: 90.0%;">10k</span>
+          <span class="slider-tick" style="left: 100%;">20k</span>
+        </div>
+      </div>
+
+      <!-- Direct Numeric Entry & Octave Step Controls -->
+      <div class="freq-inputs-grid">
+        <div class="input-card low">
+          <label for="lowFreqInput" class="input-label low">
+            <span>Low Cutoff</span>
+            <span>&ge; 20 Hz</span>
+          </label>
+          <div class="input-row">
+            <input
+              id="lowFreqInput"
+              class="freq-number-input"
+              type="number"
+              inputmode="decimal"
+              min="20"
+              max="19990"
+              step="1"
+              value="100"
+            />
+            <span class="unit-tag">Hz</span>
+          </div>
+        </div>
+
+        <div class="band-shift-box">
+          <span class="shift-label">Shift &frac13; Oct</span>
+          <div class="shift-buttons">
+            <button type="button" id="shiftDownBtn" class="btn-shift" title="Shift band down 1/3 octave" aria-label="Shift band down one third octave">&lsaquo; -1/3</button>
+            <button type="button" id="shiftUpBtn" class="btn-shift" title="Shift band up 1/3 octave" aria-label="Shift band up one third octave">+1/3 &rsaquo;</button>
+          </div>
+        </div>
+
+        <div class="input-card high">
+          <label for="highFreqInput" class="input-label high">
+            <span>High Cutoff</span>
+            <span>&le; 20 kHz</span>
+          </label>
+          <div class="input-row">
+            <input
+              id="highFreqInput"
+              class="freq-number-input"
+              type="number"
+              inputmode="decimal"
+              min="25"
+              max="20000"
+              step="1"
+              value="1000"
+            />
+            <span class="unit-tag">Hz</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Transport, Spectral Slope & Gain Panel -->
+    <section class="panel" aria-label="Playback and Output Controls">
+      <div class="controls-grid">
+        <div style="display: flex; flex-direction: column; gap: 10px;">
+          <button type="button" id="playToggleBtn" class="play-btn">
+            <svg id="playIcon" width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="6 4 20 12 6 20 6 4"></polygon>
+            </svg>
+            <span id="playBtnText">START CALIBRATION NOISE</span>
+          </button>
+
+          <!-- In-Band Spectral Slope Selector -->
+          <div>
+            <div class="panel-header" style="margin-bottom: 6px;">
+              <span class="panel-title">In-Band Spectral Density</span>
+              <span class="panel-meta">Brick-Wall Outside</span>
+            </div>
+            <div class="segmented-control" role="group" aria-label="In-band noise spectrum slope">
+              <button type="button" class="seg-btn active" data-mode="white" id="modeWhiteBtn">
+                <span>White (Flat)</span>
+                <span class="sub">0 dB/oct inside band</span>
+              </button>
+              <button type="button" class="seg-btn" data-mode="pink" id="modePinkBtn">
+                <span>Pink Noise</span>
+                <span class="sub">-3 dB/oct inside band</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Master Gain / Output Level -->
+        <div class="gain-box">
+          <div class="gain-header">
+            <span class="gain-title">Master Output Level</span>
+            <span id="gainDbReadout" class="gain-readout">-18.0 dBFS</span>
+          </div>
+
+          <div class="gain-slider-row">
+            <button type="button" id="muteBtn" class="mute-btn" title="Mute / Unmute" aria-label="Toggle Mute">
+              <svg id="volIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              </svg>
+            </button>
+            <input
+              id="gainSlider"
+              class="gain-range"
+              type="range"
+              min="-60"
+              max="0"
+              step="0.5"
+              value="-18"
+              aria-label="Master gain in decibels"
+            />
+          </div>
+
+          <div style="display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 0.68rem; color: var(--text-muted);">
+            <span>-60 dB</span>
+            <span>RMS Normalized</span>
+            <span>0 dBFS</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Calibration Frequency Presets -->
+    <section class="panel" aria-label="Calibration Frequency Band Presets">
+      <div class="panel-header">
+        <span class="panel-title">Quick Calibration Bands</span>
+        <span class="panel-meta">Tap to apply</span>
+      </div>
+
+      <div class="presets-grid" id="presetsGrid">
+        <button type="button" class="preset-btn" data-low="20" data-high="80">
+          <span class="preset-name">Sub-Bass / LFE</span>
+          <span class="preset-range">20 Hz &ndash; 80 Hz</span>
+        </button>
+        <button type="button" class="preset-btn" data-low="60" data-high="250">
+          <span class="preset-name">Mid-Bass / Woofer</span>
+          <span class="preset-range">60 Hz &ndash; 250 Hz</span>
+        </button>
+        <button type="button" class="preset-btn" data-low="250" data-high="1000">
+          <span class="preset-name">Low-Midrange</span>
+          <span class="preset-range">250 Hz &ndash; 1,000 Hz</span>
+        </button>
+        <button type="button" class="preset-btn active" data-low="100" data-high="1000">
+          <span class="preset-name">Reference Decade</span>
+          <span class="preset-range">100 Hz &ndash; 1,000 Hz</span>
+        </button>
+        <button type="button" class="preset-btn" data-low="1000" data-high="4000">
+          <span class="preset-name">Upper-Mid / Vocal</span>
+          <span class="preset-range">1,000 Hz &ndash; 4,000 Hz</span>
+        </button>
+        <button type="button" class="preset-btn" data-low="4000" data-high="16000">
+          <span class="preset-name">Presence &amp; Air</span>
+          <span class="preset-range">4,000 Hz &ndash; 16,000 Hz</span>
+        </button>
+        <button type="button" class="preset-btn" data-low="500" data-high="2000">
+          <span class="preset-name">2-Octave Speech</span>
+          <span class="preset-range">500 Hz &ndash; 2,000 Hz</span>
+        </button>
+        <button type="button" class="preset-btn" data-low="80" data-high="12000">
+          <span class="preset-name">Full-Range Satellites</span>
+          <span class="preset-range">80 Hz &ndash; 12,000 Hz</span>
+        </button>
+        <button type="button" class="preset-btn" data-low="20" data-high="20000">
+          <span class="preset-name">Full Audible Spectrum</span>
+          <span class="preset-range">20 Hz &ndash; 20,000 Hz</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Acoustic DSP Architecture Note -->
+    <footer class="dsp-footer">
+      <div><strong>DSP Engine:</strong> Inverse FFT (IFFT) Spectral Synthesis (N = 65,536 samples @ native sample rate, ~1.36–1.48 s seamless loop).</div>
+      <div>Only frequency bins strictly satisfying <code>f_low &le; f &le; f_high</code> are populated with randomized-phase energy; every bin outside the passband is mathematically zeroed (<code>0.000000</code> amplitude) before time-domain reconstruction, eliminating IIR filter skirt leakage.</div>
+    </footer>
+  </main>
+
+  <script>
+    /**
+     * ============================================================================
+     * BRICK-WALL BAND-LIMITED NOISE CALIBRATOR
+     * Self-Contained Web Audio + Radix-2 IFFT Spectral Engine + Real-Time Analyzer
+     * ============================================================================
+     */
+    (function () {
+      "use strict";
+
+      // --------------------------------------------------------------------------
+      // 1. CONSTANTS & STATE
+      // --------------------------------------------------------------------------
+      const MIN_FREQ = 20;
+      const MAX_FREQ = 20000;
+      const MIN_BANDWIDTH_RATIO = 1.02; // Ensures at least ~2% separation between low & high
+      const FFT_BUFFER_SIZE = 65536;    // Power of 2 (~1.48s @ 44.1kHz, ~1.36s @ 48kHz) -> ~0.73 Hz bin resolution!
+
+      const state = {
+        lowFreq: 100,
+        highFreq: 1000,
+        mode: "white",       // "white" (0 dB/oct flat inside band) or "pink" (-3 dB/oct inside band)
+        gainDb: -18.0,
+        isMuted: false,
+        isPlaying: false,
+        draggingThumb: null, // "low" | "high" | null
+        pendingRegenTimer: null
+      };
+
+      // Web Audio API references
+      let audioCtx = null;
+      let masterGainNode = null;
+      let analyserNode = null;
+      let activeSourceNode = null;
+      let activeSourceGain = null;
+
+      // Pre-allocated Radix-2 FFT buffers for zero-GC-stall synthesis
+      const fftReal = new Float32Array(FFT_BUFFER_SIZE);
+      const fftImag = new Float32Array(FFT_BUFFER_SIZE);
+
+      // --------------------------------------------------------------------------
+      // 2. DOM ELEMENTS
+      // --------------------------------------------------------------------------
+      const playToggleBtn = document.getElementById("playToggleBtn");
+      const playBtnText = document.getElementById("playBtnText");
+      const playIcon = document.getElementById("playIcon");
+      const audioStatusBadge = document.getElementById("audioStatusBadge");
+      const audioStatusText = document.getElementById("audioStatusText");
+
+      const dualSlider = document.getElementById("dualSlider");
+      const sliderActiveTrack = document.getElementById("sliderActiveTrack");
+      const thumbLow = document.getElementById("thumbLow");
+      const thumbHigh = document.getElementById("thumbHigh");
+
+      const lowFreqInput = document.getElementById("lowFreqInput");
+      const highFreqInput = document.getElementById("highFreqInput");
+      const shiftDownBtn = document.getElementById("shiftDownBtn");
+      const shiftUpBtn = document.getElementById("shiftUpBtn");
+
+      const modeWhiteBtn = document.getElementById("modeWhiteBtn");
+      const modePinkBtn = document.getElementById("modePinkBtn");
+      const overlaySlopeLabel = document.getElementById("overlaySlopeLabel");
+      const bandwidthReadout = document.getElementById("bandwidthReadout");
+
+      const gainSlider = document.getElementById("gainSlider");
+      const gainDbReadout = document.getElementById("gainDbReadout");
+      const muteBtn = document.getElementById("muteBtn");
+      const volIcon = document.getElementById("volIcon");
+
+      const presetsGrid = document.getElementById("presetsGrid");
+      const spectrumCanvas = document.getElementById("spectrumCanvas");
+      const canvasCtx = spectrumCanvas.getContext("2d");
+
+      // --------------------------------------------------------------------------
+      // 3. LOGARITHMIC FREQUENCY MAPPING HELPERS
+      // --------------------------------------------------------------------------
+      const LOG_MIN = Math.log10(MIN_FREQ);
+      const LOG_MAX = Math.log10(MAX_FREQ);
+      const LOG_RANGE = LOG_MAX - LOG_MIN;
+
+      function freqToPercent(freq) {
+        const clamped = Math.max(MIN_FREQ, Math.min(MAX_FREQ, freq));
+        return ((Math.log10(clamped) - LOG_MIN) / LOG_RANGE) * 100;
+      }
+
+      function percentToFreq(pct) {
+        const clampedPct = Math.max(0, Math.min(100, pct));
+        const logVal = LOG_MIN + (clampedPct / 100) * LOG_RANGE;
+        return Math.pow(10, logVal);
+      }
+
+      function formatFreqDisplay(hz) {
+        if (hz < 100) return Math.round(hz * 10) / 10;
+        return Math.round(hz);
+      }
+
+      function dbToLinear(db) {
+        if (db <= -60) return 0;
+        return Math.pow(10, db / 20);
+      }
+
+      // --------------------------------------------------------------------------
+      // 4. IN-PLACE RADIX-2 COOLEY-TUKEY FFT / IFFT
+      // --------------------------------------------------------------------------
+      function transformRadix2(real, imag, inverse) {
+        const n = real.length;
+        // Bit-reversal permutation
+        let j = 0;
+        for (let i = 0; i < n; i++) {
+          if (i < j) {
+            const tempR = real[i];
+            const tempI = imag[i];
+            real[i] = real[j];
+            imag[i] = imag[j];
+            real[j] = tempR;
+            imag[j] = tempI;
+          }
+          let m = n >> 1;
+          while (m >= 1 && j >= m) {
+            j -= m;
+            m >>= 1;
+          }
+          j += m;
+        }
+
+        // Butterfly stages
+        const sign = inverse ? 1 : -1;
+        for (let size = 2; size <= n; size <<= 1) {
+          const halfSize = size >> 1;
+          const theta = (sign * 2 * Math.PI) / size;
+          const wStepR = Math.cos(theta);
+          const wStepI = Math.sin(theta);
+
+          for (let i = 0; i < n; i += size) {
+            let wR = 1.0;
+            let wI = 0.0;
+            for (let k = 0; k < halfSize; k++) {
+              const evenIdx = i + k;
+              const oddIdx = evenIdx + halfSize;
+
+              const oddR = real[oddIdx] * wR - imag[oddIdx] * wI;
+              const oddI = real[oddIdx] * wI + imag[oddIdx] * wR;
+
+              real[oddIdx] = real[evenIdx] - oddR;
+              imag[oddIdx] = imag[evenIdx] - oddI;
+              real[evenIdx] += oddR;
+              imag[evenIdx] += oddI;
+
+              const nextWR = wR * wStepR - wI * wStepI;
+              wI = wR * wStepI + wI * wStepR;
+              wR = nextWR;
+            }
+          }
+        }
+
+        if (inverse) {
+          const invN = 1.0 / n;
+          for (let i = 0; i < n; i++) {
+            real[i] *= invN;
+            imag[i] *= invN;
+          }
+        }
+      }
+
+      // --------------------------------------------------------------------------
+      // 5. BRICK-WALL BAND-LIMITED BUFFER SYNTHESIS
+      // --------------------------------------------------------------------------
+      /**
+       * Synthesizes a seamless looping AudioBuffer whose discrete Fourier spectrum
+       * is strictly zero outside [lowFreq, highFreq] and flat (white) or -3 dB/oct
+       * (pink) inside [lowFreq, highFreq].
+       *
+       * Because synthesis happens in the exact frequency domain of the periodic
+       * N-sample loop, there is zero spectral leakage at the loop boundary and
+       * infinite (brick-wall) attenuation outside the passband.
+       */
+      function createBrickWallNoiseBuffer(ctx, lowFreq, highFreq, mode) {
+        const sampleRate = ctx.sampleRate;
+        const N = FFT_BUFFER_SIZE;
+        const nyquist = sampleRate / 2;
+        const binWidth = sampleRate / N;
+
+        // Zero entire spectrum first (strictly silent outside passband)
+        fftReal.fill(0);
+        fftImag.fill(0);
+
+        const minBin = Math.max(1, Math.ceil(lowFreq / binWidth));
+        const maxBin = Math.min((N >> 1) - 1, Math.floor(highFreq / binWidth));
+
+        // Populate only bins inside [minBin, maxBin]
+        const refBin = Math.max(1, Math.sqrt(minBin * maxBin)); // Geometric center reference
+        for (let k = minBin; k <= maxBin; k++) {
+          // Uniform random phase in [0, 2*PI)
+          const phase = Math.random() * 2 * Math.PI;
+          // Magnitude profile inside passband:
+          // White = constant amplitude across bins (0 dB/oct)
+          // Pink  = 1 / sqrt(f) amplitude across bins (-3.01 dB/oct power slope)
+          const mag = mode === "pink" ? Math.sqrt(refBin / k) : 1.0;
+
+          const re = mag * Math.cos(phase);
+          const im = mag * Math.sin(phase);
+
+          // Positive frequency bin
+          fftReal[k] = re;
+          fftImag[k] = im;
+
+          // Conjugate symmetric negative frequency bin for purely real time-domain output
+          fftReal[N - k] = re;
+          fftImag[N - k] = -im;
+        }
+
+        // Inverse FFT to synthesize exact time-domain periodic waveform
+        transformRadix2(fftReal, fftImag, true);
+
+        // Compute RMS and peak to normalize signal safely
+        let sumSq = 0;
+        let peak = 0;
+        for (let i = 0; i < N; i++) {
+          const val = fftReal[i];
+          sumSq += val * val;
+          const absVal = Math.abs(val);
+          if (absVal > peak) peak = absVal;
+        }
+
+        const rms = Math.sqrt(sumSq / N);
+        // Normalize to target RMS of 0.22 (~ -13 dBFS crest headroom) while preventing clipping on narrow bands
+        let scale = rms > 1e-12 ? 0.22 / rms : 0;
+        if (peak * scale > 0.95) {
+          scale = 0.95 / peak;
+        }
+
+        const audioBuffer = ctx.createBuffer(1, N, sampleRate);
+        const channelData = audioBuffer.getChannelData(0);
+        for (let i = 0; i < N; i++) {
+          channelData[i] = fftReal[i] * scale;
+        }
+
+        return audioBuffer;
+      }
+
+      // --------------------------------------------------------------------------
+      // 6. WEB AUDIO PLAYBACK & CLICK-FREE CROSSFADING
+      // --------------------------------------------------------------------------
+      function initAudioEngine() {
+        if (!audioCtx) {
+          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          audioCtx = new AudioContextClass();
+
+          masterGainNode = audioCtx.createGain();
+          masterGainNode.gain.value = state.isMuted ? 0 : dbToLinear(state.gainDb);
+
+          analyserNode = audioCtx.createAnalyser();
+          analyserNode.fftSize = 8192; // High frequency resolution for verifying brick-wall edges
+          analyserNode.smoothingTimeConstant = 0.72;
+          analyserNode.minDecibels = -110;
+          analyserNode.maxDecibels = -10;
+
+          masterGainNode.connect(analyserNode);
+          analyserNode.connect(audioCtx.destination);
+        }
+
+        if (audioCtx.state === "suspended") {
+          audioCtx.resume();
+        }
+      }
+
+      function startOrCrossfadeNoise(crossfadeSec = 0.045) {
+        if (!state.isPlaying) return;
+        initAudioEngine();
+
+        const now = audioCtx.currentTime;
+        const newBuffer = createBrickWallNoiseBuffer(
+          audioCtx,
+          state.lowFreq,
+          state.highFreq,
+          state.mode
+        );
+
+        const newSource = audioCtx.createBufferSource();
+        newSource.buffer = newBuffer;
+        newSource.loop = true;
+
+        const newSourceGain = audioCtx.createGain();
+        newSourceGain.gain.setValueAtTime(0.0001, now);
+        newSourceGain.gain.exponentialRampToValueAtTime(1.0, now + crossfadeSec);
+
+        newSource.connect(newSourceGain);
+        newSourceGain.connect(masterGainNode);
+        newSource.start(now);
+
+        // Smoothly fade out and dispose previous buffer source if active
+        if (activeSourceNode && activeSourceGain) {
+          const oldSource = activeSourceNode;
+          const oldGain = activeSourceGain;
+          try {
+            oldGain.gain.cancelScheduledValues(now);
+            oldGain.gain.setValueAtTime(Math.max(0.0001, oldGain.gain.value), now);
+            oldGain.gain.exponentialRampToValueAtTime(0.0001, now + crossfadeSec);
+            oldSource.stop(now + crossfadeSec + 0.015);
+            setTimeout(() => {
+              try {
+                oldSource.disconnect();
+                oldGain.disconnect();
+              } catch (_) {}
+            }, (crossfadeSec + 0.05) * 1000);
+          } catch (_) {}
+        }
+
+        activeSourceNode = newSource;
+        activeSourceGain = newSourceGain;
+      }
+
+      function stopNoise(fadeSec = 0.04) {
+        if (!audioCtx || !activeSourceNode || !activeSourceGain) return;
+        const now = audioCtx.currentTime;
+        const oldSource = activeSourceNode;
+        const oldGain = activeSourceGain;
+
+        activeSourceNode = null;
+        activeSourceGain = null;
+
+        try {
+          oldGain.gain.cancelScheduledValues(now);
+          oldGain.gain.setValueAtTime(Math.max(0.0001, oldGain.gain.value), now);
+          oldGain.gain.exponentialRampToValueAtTime(0.0001, now + fadeSec);
+          oldSource.stop(now + fadeSec + 0.015);
+          setTimeout(() => {
+            try {
+              oldSource.disconnect();
+              oldGain.disconnect();
+            } catch (_) {}
+          }, (fadeSec + 0.05) * 1000);
+        } catch (_) {}
+      }
+
+      function scheduleBufferUpdate() {
+        if (!state.isPlaying) return;
+        if (state.pendingRegenTimer) {
+          clearTimeout(state.pendingRegenTimer);
+        }
+        // Debounce slightly during rapid touch drag so IFFT stays butter-smooth at 60fps
+        state.pendingRegenTimer = setTimeout(() => {
+          state.pendingRegenTimer = null;
+          startOrCrossfadeNoise(0.04);
+        }, 45);
+      }
+
+      // --------------------------------------------------------------------------
+      // 7. STATE UPDATES & UI SYNCHRONIZATION
+      // --------------------------------------------------------------------------
+      function setPassbandFrequencies(newLow, newHigh, source = "ui") {
+        let low = Number(newLow);
+        let high = Number(newHigh);
+
+        if (isNaN(low)) low = state.lowFreq;
+        if (isNaN(high)) high = state.highFreq;
+
+        low = Math.max(MIN_FREQ, Math.min(MAX_FREQ / MIN_BANDWIDTH_RATIO, low));
+        high = Math.max(MIN_FREQ * MIN_BANDWIDTH_RATIO, Math.min(MAX_FREQ, high));
+
+        if (low >= high / MIN_BANDWIDTH_RATIO) {
+          if (source === "low") {
+            high = Math.min(MAX_FREQ, low * MIN_BANDWIDTH_RATIO);
+            if (low >= high / MIN_BANDWIDTH_RATIO) {
+              low = high / MIN_BANDWIDTH_RATIO;
+            }
+          } else {
+            low = Math.max(MIN_FREQ, high / MIN_BANDWIDTH_RATIO);
+            if (low >= high / MIN_BANDWIDTH_RATIO) {
+              high = low * MIN_BANDWIDTH_RATIO;
+            }
+          }
+        }
+
+        state.lowFreq = formatFreqDisplay(low);
+        state.highFreq = formatFreqDisplay(high);
+
+        updateFrequencyUI(source);
+        updateActivePresetHighlight();
+        scheduleBufferUpdate();
+      }
+
+      function updateFrequencyUI(skipInputFocus = "") {
+        const lowPct = freqToPercent(state.lowFreq);
+        const highPct = freqToPercent(state.highFreq);
+
+        thumbLow.style.left = `${lowPct}%`;
+        thumbHigh.style.left = `${highPct}%`;
+        sliderActiveTrack.style.left = `${lowPct}%`;
+        sliderActiveTrack.style.width = `${Math.max(0, highPct - lowPct)}%`;
+
+        thumbLow.setAttribute("aria-valuenow", state.lowFreq);
+        thumbHigh.setAttribute("aria-valuenow", state.highFreq);
+
+        if (skipInputFocus !== "input-low") {
+          lowFreqInput.value = state.lowFreq;
+        }
+        if (skipInputFocus !== "input-high") {
+          highFreqInput.value = state.highFreq;
+        }
+
+        // Calculate bandwidth in Hz and Octaves
+        const bwHz = Math.round(state.highFreq - state.lowFreq);
+        const octaves = Math.log2(state.highFreq / state.lowFreq);
+        bandwidthReadout.textContent = `BW: ${bwHz.toLocaleString()} Hz (${octaves.toFixed(2)} oct)`;
+      }
+
+      function updateActivePresetHighlight() {
+        const buttons = presetsGrid.querySelectorAll(".preset-btn");
+        buttons.forEach((btn) => {
+          const pLow = Number(btn.dataset.low);
+          const pHigh = Number(btn.dataset.high);
+          const isMatch = Math.abs(state.lowFreq - pLow) < 1 && Math.abs(state.highFreq - pHigh) < 1;
+          btn.classList.toggle("active", isMatch);
+        });
+      }
+
+      function updateGainUI() {
+        if (state.isMuted || state.gainDb <= -60) {
+          gainDbReadout.textContent = "MUTED (-∞ dB)";
+          gainDbReadout.style.color = "var(--accent-rose)";
+          muteBtn.classList.add("muted");
+          volIcon.innerHTML = `
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <line x1="23" y1="9" x2="17" y2="15"></line>
+            <line x1="17" y1="9" x2="23" y2="15"></line>
+          `;
+        } else {
+          gainDbReadout.textContent = `${state.gainDb.toFixed(1)} dBFS`;
+          gainDbReadout.style.color = "var(--accent-emerald)";
+          muteBtn.classList.remove("muted");
+          volIcon.innerHTML = `
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          `;
+        }
+
+        if (masterGainNode && audioCtx) {
+          const targetLinear = state.isMuted ? 0 : dbToLinear(state.gainDb);
+          masterGainNode.gain.setTargetAtTime(targetLinear, audioCtx.currentTime, 0.015);
+        }
+      }
+
+      // --------------------------------------------------------------------------
+      // 8. INTERACTIVE EVENT LISTENERS (TOUCH, MOUSE, KEYBOARD)
+      // --------------------------------------------------------------------------
+      // Play / Stop Button
+      playToggleBtn.addEventListener("click", () => {
+        state.isPlaying = !state.isPlaying;
+        if (state.isPlaying) {
+          playToggleBtn.classList.add("playing");
+          playBtnText.textContent = "STOP CALIBRATION NOISE";
+          playIcon.innerHTML = `<rect x="6" y="6" width="12" height="12" rx="2"></rect>`;
+          audioStatusBadge.classList.add("active");
+          audioStatusText.textContent = "GENERATING";
+          startOrCrossfadeNoise(0.035);
+        } else {
+          playToggleBtn.classList.remove("playing");
+          playBtnText.textContent = "START CALIBRATION NOISE";
+          playIcon.innerHTML = `<polygon points="6 4 20 12 6 20 6 4"></polygon>`;
+          audioStatusBadge.classList.remove("active");
+          audioStatusText.textContent = "STANDBY";
+          stopNoise(0.035);
+        }
+      });
+
+      // Spectral Slope Toggle (White vs Pink inside passband)
+      function setNoiseMode(mode) {
+        if (state.mode === mode) return;
+        state.mode = mode;
+        modeWhiteBtn.classList.toggle("active", mode === "white");
+        modePinkBtn.classList.toggle("active", mode === "pink");
+        overlaySlopeLabel.textContent =
+          mode === "white" ? "WHITE (0 dB/oct)" : "PINK (-3 dB/oct)";
+        if (state.isPlaying) {
+          startOrCrossfadeNoise(0.04);
+        }
+      }
+
+      modeWhiteBtn.addEventListener("click", () => setNoiseMode("white"));
+      modePinkBtn.addEventListener("click", () => setNoiseMode("pink"));
+
+      // Dual-Handle Logarithmic Slider Pointer Handling
+      function handleSliderPointerDown(e) {
+        e.preventDefault();
+        const rect = dualSlider.getBoundingClientRect();
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const pct = ((clientX - rect.left) / rect.width) * 100;
+
+        // Determine whether low or high thumb is closer (or explicitly targeted)
+        if (e.target === thumbLow) {
+          state.draggingThumb = "low";
+        } else if (e.target === thumbHigh) {
+          state.draggingThumb = "high";
+        } else {
+          const lowPct = freqToPercent(state.lowFreq);
+          const highPct = freqToPercent(state.highFreq);
+          const distLow = Math.abs(pct - lowPct);
+          const distHigh = Math.abs(pct - highPct);
+          state.draggingThumb = distLow <= distHigh ? "low" : "high";
+        }
+
+        thumbLow.classList.toggle("dragging", state.draggingThumb === "low");
+        thumbHigh.classList.toggle("dragging", state.draggingThumb === "high");
+
+        updateThumbFromClientX(clientX);
+      }
+
+      function updateThumbFromClientX(clientX) {
+        if (!state.draggingThumb) return;
+        const rect = dualSlider.getBoundingClientRect();
+        const pct = ((clientX - rect.left) / rect.width) * 100;
+        const freq = percentToFreq(pct);
+
+        if (state.draggingThumb === "low") {
+          setPassbandFrequencies(freq, state.highFreq, "low");
+        } else {
+          setPassbandFrequencies(state.lowFreq, freq, "high");
+        }
+      }
+
+      function handleSliderPointerMove(e) {
+        if (!state.draggingThumb) return;
+        if (e.cancelable) e.preventDefault();
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        updateThumbFromClientX(clientX);
+      }
+
+      function handleSliderPointerUp() {
+        if (!state.draggingThumb) return;
+        state.draggingThumb = null;
+        thumbLow.classList.remove("dragging");
+        thumbHigh.classList.remove("dragging");
+      }
+
+      dualSlider.addEventListener("mousedown", handleSliderPointerDown);
+      window.addEventListener("mousemove", handleSliderPointerMove);
+      window.addEventListener("mouseup", handleSliderPointerUp);
+
+      dualSlider.addEventListener("touchstart", handleSliderPointerDown, { passive: false });
+      window.addEventListener("touchmove", handleSliderPointerMove, { passive: false });
+      window.addEventListener("touchend", handleSliderPointerUp);
+
+      // Keyboard accessibility for slider thumbs
+      thumbLow.addEventListener("keydown", (e) => {
+        const stepFactor = e.shiftKey ? Math.pow(2, 1 / 3) : Math.pow(2, 1 / 12);
+        if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+          e.preventDefault();
+          setPassbandFrequencies(state.lowFreq * stepFactor, state.highFreq, "low");
+        } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+          e.preventDefault();
+          setPassbandFrequencies(state.lowFreq / stepFactor, state.highFreq, "low");
+        }
+      });
+
+      thumbHigh.addEventListener("keydown", (e) => {
+        const stepFactor = e.shiftKey ? Math.pow(2, 1 / 3) : Math.pow(2, 1 / 12);
+        if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+          e.preventDefault();
+          setPassbandFrequencies(state.lowFreq, state.highFreq * stepFactor, "high");
+        } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+          e.preventDefault();
+          setPassbandFrequencies(state.lowFreq, state.highFreq / stepFactor, "high");
+        }
+      });
+
+      // Numeric Input Field Listeners
+      lowFreqInput.addEventListener("input", () => {
+        const val = parseFloat(lowFreqInput.value);
+        if (!isNaN(val) && val >= MIN_FREQ && val < state.highFreq) {
+          setPassbandFrequencies(val, state.highFreq, "input-low");
+        }
+      });
+
+      lowFreqInput.addEventListener("change", () => {
+        setPassbandFrequencies(parseFloat(lowFreqInput.value), state.highFreq, "low");
+      });
+
+      highFreqInput.addEventListener("input", () => {
+        const val = parseFloat(highFreqInput.value);
+        if (!isNaN(val) && val <= MAX_FREQ && val > state.lowFreq) {
+          setPassbandFrequencies(state.lowFreq, val, "input-high");
+        }
+      });
+
+      highFreqInput.addEventListener("change", () => {
+        setPassbandFrequencies(state.lowFreq, parseFloat(highFreqInput.value), "high");
+      });
+
+      // 1/3 Octave Shift Buttons (maintains exact bandwidth ratio while shifting)
+      const THIRD_OCTAVE_RATIO = Math.pow(2, 1 / 3); // ~1.259921
+
+      shiftDownBtn.addEventListener("click", () => {
+        let factor = 1 / THIRD_OCTAVE_RATIO;
+        if (state.lowFreq * factor < MIN_FREQ) {
+          factor = MIN_FREQ / state.lowFreq;
+        }
+        setPassbandFrequencies(state.lowFreq * factor, state.highFreq * factor, "shift");
+      });
+
+      shiftUpBtn.addEventListener("click", () => {
+        let factor = THIRD_OCTAVE_RATIO;
+        if (state.highFreq * factor > MAX_FREQ) {
+          factor = MAX_FREQ / state.highFreq;
+        }
+        setPassbandFrequencies(state.lowFreq * factor, state.highFreq * factor, "shift");
+      });
+
+      // Gain & Mute Controls
+      gainSlider.addEventListener("input", () => {
+        state.gainDb = parseFloat(gainSlider.value);
+        if (state.isMuted && state.gainDb > -60) {
+          state.isMuted = false;
+        }
+        updateGainUI();
+      });
+
+      muteBtn.addEventListener("click", () => {
+        state.isMuted = !state.isMuted;
+        updateGainUI();
+      });
+
+      // Preset Buttons
+      presetsGrid.addEventListener("click", (e) => {
+        const btn = e.target.closest(".preset-btn");
+        if (!btn) return;
+        const low = parseFloat(btn.dataset.low);
+        const high = parseFloat(btn.dataset.high);
+        setPassbandFrequencies(low, high, "preset");
+      });
+
+      // --------------------------------------------------------------------------
+      // 9. REAL-TIME LOGARITHMIC SPECTRUM ANALYZER (CANVAS)
+      // --------------------------------------------------------------------------
+      let freqDataArray = null;
+
+      function resizeCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const rect = spectrumCanvas.parentElement.getBoundingClientRect();
+        spectrumCanvas.width = Math.floor(rect.width * dpr);
+        spectrumCanvas.height = Math.floor(rect.height * dpr);
+      }
+
+      window.addEventListener("resize", resizeCanvas);
+
+      function renderSpectrum() {
+        requestAnimationFrame(renderSpectrum);
+
+        const width = spectrumCanvas.width;
+        const height = spectrumCanvas.height;
+        if (width === 0 || height === 0) return;
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const padLeft = 34 * dpr;
+        const padRight = 10 * dpr;
+        const padTop = 14 * dpr;
+        const padBottom = 22 * dpr;
+        const plotW = width - padLeft - padRight;
+        const plotH = height - padTop - padBottom;
+
+        // Clear background
+        canvasCtx.fillStyle = "#070a10";
+        canvasCtx.fillRect(0, 0, width, height);
+
+        const freqToX = (hz) => {
+          const norm = (Math.log10(Math.max(MIN_FREQ, Math.min(MAX_FREQ, hz))) - LOG_MIN) / LOG_RANGE;
+          return padLeft + norm * plotW;
+        };
+
+        // 1. Draw shaded passband region & brick-wall boundary curtains
+        const xLow = freqToX(state.lowFreq);
+        const xHigh = freqToX(state.highFreq);
+
+        // Out-of-band muted zones (left and right of passband)
+        canvasCtx.fillStyle = "rgba(15, 23, 42, 0.55)";
+        canvasCtx.fillRect(padLeft, padTop, Math.max(0, xLow - padLeft), plotH);
+        canvasCtx.fillRect(xHigh, padTop, Math.max(0, padLeft + plotW - xHigh), plotH);
+
+        // Active passband highlight fill
+        const bandGrad = canvasCtx.createLinearGradient(xLow, 0, xHigh, 0);
+        bandGrad.addColorStop(0, "rgba(6, 182, 212, 0.14)");
+        bandGrad.addColorStop(1, "rgba(245, 158, 11, 0.14)");
+        canvasCtx.fillStyle = bandGrad;
+        canvasCtx.fillRect(xLow, padTop, Math.max(1, xHigh - xLow), plotH);
+
+        // 2. Draw Grid Lines (dB horizontal, log Hz vertical)
+        canvasCtx.lineWidth = 1;
+        canvasCtx.font = `${Math.round(10 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        canvasCtx.textAlign = "right";
+        canvasCtx.textBaseline = "middle";
+
+        const dbTicks = [-20, -40, -60, -80, -100];
+        dbTicks.forEach((db) => {
+          const normY = (db - -10) / (-110 - -10); // Maps -10 dB to 0, -110 dB to 1
+          const y = padTop + normY * plotH;
+
+          canvasCtx.strokeStyle = "rgba(51, 68, 99, 0.35)";
+          canvasCtx.beginPath();
+          canvasCtx.moveTo(padLeft, y);
+          canvasCtx.lineTo(padLeft + plotW, y);
+          canvasCtx.stroke();
+
+          canvasCtx.fillStyle = "#64748b";
+          canvasCtx.fillText(`${db}`, padLeft - 5 * dpr, y);
+        });
+
+        const hzTicks = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
+        canvasCtx.textAlign = "center";
+        canvasCtx.textBaseline = "top";
+        hzTicks.forEach((hz) => {
+          const x = freqToX(hz);
+          canvasCtx.strokeStyle = "rgba(51, 68, 99, 0.35)";
+          canvasCtx.beginPath();
+          canvasCtx.moveTo(x, padTop);
+          canvasCtx.lineTo(x, padTop + plotH);
+          canvasCtx.stroke();
+
+          const label = hz >= 1000 ? `${hz / 1000}k` : `${hz}`;
+          canvasCtx.fillStyle = "#64748b";
+          canvasCtx.fillText(label, x, padTop + plotH + 5 * dpr);
+        });
+
+        // 3. Draw Real-Time FFT Spectrum Curve
+        if (analyserNode && state.isPlaying && !state.isMuted) {
+          const binCount = analyserNode.frequencyBinCount;
+          if (!freqDataArray || freqDataArray.length !== binCount) {
+            freqDataArray = new Float32Array(binCount);
+          }
+          analyserNode.getFloatFrequencyData(freqDataArray);
+
+          const sampleRate = audioCtx.sampleRate;
+          const nyquist = sampleRate / 2;
+
+          canvasCtx.save();
+          canvasCtx.beginPath();
+          canvasCtx.rect(padLeft, padTop, plotW, plotH);
+          canvasCtx.clip();
+
+          const curveGrad = canvasCtx.createLinearGradient(padLeft, 0, padLeft + plotW, 0);
+          curveGrad.addColorStop(0, "#06b6d4");
+          curveGrad.addColorStop(0.5, "#38bdf8");
+          curveGrad.addColorStop(1, "#f59e0b");
+
+          canvasCtx.strokeStyle = curveGrad;
+          canvasCtx.lineWidth = 2 * dpr;
+          canvasCtx.beginPath();
+
+          const numPoints = Math.min(480, Math.floor(plotW));
+          for (let i = 0; i <= numPoints; i++) {
+            const normX = i / numPoints;
+            const freq = Math.pow(10, LOG_MIN + normX * LOG_RANGE);
+            const binIndex = Math.min(
+              binCount - 1,
+              Math.max(0, Math.round((freq / nyquist) * binCount))
+            );
+
+            // Sample local peak around binIndex so narrow sub-bass bands render crisply
+            let dbVal = freqDataArray[binIndex];
+            if (binIndex > 0 && freqDataArray[binIndex - 1] > dbVal) {
+              dbVal = freqDataArray[binIndex - 1];
+            }
+            if (binIndex < binCount - 1 && freqDataArray[binIndex + 1] > dbVal) {
+              dbVal = freqDataArray[binIndex + 1];
+            }
+
+            const clampedDb = Math.max(-110, Math.min(-10, isFinite(dbVal) ? dbVal : -110));
+            const normY = (clampedDb - -10) / (-110 - -10);
+            const x = padLeft + normX * plotW;
+            const y = padTop + normY * plotH;
+
+            if (i === 0) {
+              canvasCtx.moveTo(x, y);
+            } else {
+              canvasCtx.lineTo(x, y);
+            }
+          }
+          canvasCtx.stroke();
+
+          // Subtle fill under live curve
+          canvasCtx.lineTo(padLeft + plotW, padTop + plotH);
+          canvasCtx.lineTo(padLeft, padTop + plotH);
+          canvasCtx.closePath();
+          canvasCtx.fillStyle = "rgba(6, 182, 212, 0.12)";
+          canvasCtx.fill();
+          canvasCtx.restore();
+        } else {
+          // Flat noise floor line at bottom when stopped/muted
+          canvasCtx.strokeStyle = "rgba(100, 116, 139, 0.45)";
+          canvasCtx.lineWidth = 1.5 * dpr;
+          canvasCtx.beginPath();
+          canvasCtx.moveTo(padLeft, padTop + plotH - 2 * dpr);
+          canvasCtx.lineTo(padLeft + plotW, padTop + plotH - 2 * dpr);
+          canvasCtx.stroke();
+        }
+
+        // 4. Draw Brick-Wall Cutoff Vertical Lines & Badges
+        // Low Cutoff Wall (Cyan)
+        canvasCtx.strokeStyle = "#06b6d4";
+        canvasCtx.lineWidth = 2 * dpr;
+        canvasCtx.setLineDash([4 * dpr, 3 * dpr]);
+        canvasCtx.beginPath();
+        canvasCtx.moveTo(xLow, padTop);
+        canvasCtx.lineTo(xLow, padTop + plotH);
+        canvasCtx.stroke();
+
+        // High Cutoff Wall (Amber)
+        canvasCtx.strokeStyle = "#f59e0b";
+        canvasCtx.beginPath();
+        canvasCtx.moveTo(xHigh, padTop);
+        canvasCtx.lineTo(xHigh, padTop + plotH);
+        canvasCtx.stroke();
+        canvasCtx.setLineDash([]);
+
+        // Cutoff Frequency Labels inside top of canvas
+        canvasCtx.font = `bold ${Math.round(10 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        canvasCtx.textBaseline = "top";
+
+        canvasCtx.fillStyle = "#06b6d4";
+        canvasCtx.textAlign = xLow > padLeft + plotW - 70 * dpr ? "right" : "left";
+        const lowTextX = xLow > padLeft + plotW - 70 * dpr ? xLow - 5 * dpr : xLow + 5 * dpr;
+        canvasCtx.fillText(`${state.lowFreq} Hz`, lowTextX, padTop + 4 * dpr);
+
+        canvasCtx.fillStyle = "#f59e0b";
+        canvasCtx.textAlign = xHigh < padLeft + 75 * dpr ? "left" : "right";
+        const highTextX = xHigh < padLeft + 75 * dpr ? xHigh + 5 * dpr : xHigh - 5 * dpr;
+        canvasCtx.fillText(`${state.highFreq} Hz`, highTextX, padTop + 18 * dpr);
+      }
+
+      // --------------------------------------------------------------------------
+      // 10. INITIALIZATION
+      // --------------------------------------------------------------------------
+      window.addEventListener("load", () => {
+        resizeCanvas();
+        updateFrequencyUI();
+        updateGainUI();
+        renderSpectrum();
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html>
+    <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@200..800&display=swap" rel="stylesheet">
+        <style>
+            h1, h4 {
+                color: white;
+            }
+            h4 {
+                font-size: 3vw;
+            }
+            body {
+                font-family: "Manrope", sans-serif;
+                background-color: oklch(0.2235 0.0592 255.17);
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                flex-direction: column;
+                text-align: center;
+            }
+            #buttons {
+                background-color: oklch(0.3824 0.1184 255.17);
+                width: 80%;
+                height: 80%;
+                border-radius: 11px;
+            }
+            button {
+                font: inherit;
+                border: none;
+                border-radius: 5px;
+                background-color: oklch(0.6882 0.1554 255.17);
+                color: black;
+                flex: 1 1 0;
+                min-width: 0px;
+                overflow: hidden;
+                transition: background-color 0.3s;
+                cursor: pointer;
+                font-weight: 500;
+                
+            }
+            #optionrow1 button, #optionrow2 button {
+                aspect-ratio: 1 / 1
+            }
+            button:hover {
+                background-color: oklch(0.5676 0.1776 255.17);
+
+            }
+            #generatebutton, #optionrow1, #optionrow2 {
+                display: flex;
+                align-items: stretch;
+                justify-content: stretch;
+                flex-direction: row;
+                gap: 6px;
+                margin: 6px;
+            }
+            button.incorrect {
+                background-color: red;
+            }
+            button.correct {
+                background-color: lime;
+            }
+        </style>
+    </head>
+    <body>
+        <h1 id="zetext">
+
+        </h1>
+        <h4 id="summarytext"></h4>
+        <div id="buttons">
+            <div id="generatebutton">
+                <button id="A">
+                    Generate
+                </button>
+            </div>
+            <div id="optionrow1">
+                <button id="option1">
+                    
+                </button>
+                <button id="option2">
+                    
+                </button>
+            </div>
+            <div id="optionrow2">
+                <button id="option3">
+                    
+                </button>
+                <button id="option4">
+                    
+                </button>
+            </div>
+        </div>
+        <script>
+            var ZECORRECTANSWER;
+            function shuffle(array) {
+                let currentIndex = array.length;
+
+                // While there remain elements to shuffle...
+                while (currentIndex != 0) {
+
+                    // Pick a remaining element...
+                    let randomIndex = Math.floor(Math.random() * currentIndex);
+                    currentIndex--;
+
+                    // And swap it with the current element.
+                    [array[currentIndex], array[randomIndex]] = [
+                    array[randomIndex], array[currentIndex]];
+                }
+            }
+            var otherrands;
+            function wawa(str, re) {
+                return str.replace(re, (group0, group1) => {
+                    return group0.replace(group1, "");
+                });
+            }
+            async function rand() {
+                // Get a random article
+                var randrand = await fetch("https://en.wikipedia.org/w/api.php?action=query&format=json&list=random&rnnamespace=0&rnlimit=4&origin=*", {
+                    headers: {
+                        "User-Agent": "RandomLinkRecieverBot/1.0 (person121314151617@gmail.com)"
+                    }
+                });
+                var randResult = await randrand.json();
+
+                otherrands = [randResult.query.random[1].title, randResult.query.random[2].title, randResult.query.random[3].title];
+                randResult = randResult.query.random[0].title;
+                
+
+                document.querySelector("#zetext").innerText = randResult;
+                return randResult;
+            }
+            async function getZePage(page) {
+                // Get the contents of the article
+                var zeRandomPage = await fetch("https://en.wikipedia.org/w/rest.php/v1/page/"+page, {
+                    headers: {
+                        "User-Agent": "RandomLinkRecieverBot/1.0 (person121314151617@gmail.com)"
+                    }
+                }
+                );
+                // remove everything after the 'See also' section
+                var zeResult = await zeRandomPage.json();
+                zeResult = zeResult.source;
+                zeResult = wawa(zeResult, /== See also ==[\s\S]*?(==[\s\S]*)/);
+                zeResult = wawa(zeResult, /==See also ==[\s\S]*?(==[\s\S]*)/);
+                zeResult = wawa(zeResult, /== See also==[\s\S]*?(==[\s\S]*)/);
+                zeResult = wawa(zeResult, /==See also==[\s\S]*?(==[\s\S]*)/);
+                
+                return zeResult;
+
+            }
+            async function mutateZeLink(zelink) {
+                // Get the actual name of the linked article
+                var randrand = await fetch("https://en.wikipedia.org/w/rest.php/v1/page/"+zelink, {
+                    headers: {
+                        "User-Agent": "RandomLinkRecieverBot/1.0 (person121314151617@gmail.com)"
+                    }
+                });
+                var randResult = await randrand.json();
+
+                
+
+                return randResult.title ?? zelink; // in case of broken link (untested)
+            }
+            document.querySelector("#A").onclick = async function() {
+                resetButtonColors();
+                var thingy = await rand();
+                var zepage = await getZePage(thingy);
+                var zelinks = findLinks(zepage);
+                var zelink = chooseRandomLink(zelinks);
+                var zebetterlink = await mutateZeLink(zelink);
+                ZECORRECTANSWER = zebetterlink;
+                var thequestionoptions = [otherrands[0], otherrands[1], otherrands[2], zebetterlink];
+                shuffle(thequestionoptions);
+                populateButtonNames(thequestionoptions);
+                var zesummary = await getSummary(document.querySelector("#zetext").innerText);
+                document.querySelector("#summarytext").innerText = zesummary;
+                console.log(zelink);
+                console.log(zebetterlink);
+            }
+            function findLinks(pageContent) {
+                const re = /(?<=\[\[).*?(?=(?:\]\]|\|))/gm;
+                const matches = pageContent.match(re);
+                // remove Category: and File: links
+                for (var i = 0; i < matches.length; i++) {
+                    if (matches[i].startsWith("Category:") || matches[i].startsWith("File:")) {
+                        matches.splice(i, 1);
+                        i--;
+                    }
+                }
+                let matchesset = new Set(matches);
+                return [...matchesset]
+            }
+            function chooseRandomLink(links) {
+                return links[Math.floor(Math.random() * links.length)]
+            }
+            function populateButtonNames(buttonnames) {
+                document.querySelector("#option1").innerText = buttonnames[0];
+                document.querySelector("#option2").innerText = buttonnames[1];
+                document.querySelector("#option3").innerText = buttonnames[2];
+                document.querySelector("#option4").innerText = buttonnames[3];
+            }
+            function resetButtonColors() {
+                document.querySelector("#option1").classList.remove('correct');
+                document.querySelector("#option1").classList.remove('incorrect');
+                document.querySelector("#option2").classList.remove('correct');
+                document.querySelector("#option2").classList.remove('incorrect');
+                document.querySelector("#option3").classList.remove('correct');
+                document.querySelector("#option3").classList.remove('incorrect');
+                document.querySelector("#option4").classList.remove('correct');
+                document.querySelector("#option4").classList.remove('incorrect');
+            }
+            function applyButtonColors() {
+                resetButtonColors();
+                if (document.querySelector("#option1").innerText == ZECORRECTANSWER) {
+                    document.querySelector("#option1").classList.add('correct');
+                } else {
+                    document.querySelector("#option1").classList.add('incorrect')
+                }
+                if (document.querySelector("#option2").innerText == ZECORRECTANSWER) {
+                    document.querySelector("#option2").classList.add('correct')
+                } else {
+                    document.querySelector("#option2").classList.add('incorrect')
+                }
+                if (document.querySelector("#option3").innerText == ZECORRECTANSWER) {
+                    document.querySelector("#option3").classList.add('correct')
+                } else {
+                    document.querySelector("#option3").classList.add('incorrect')
+                }
+                if (document.querySelector("#option4").innerText == ZECORRECTANSWER) {
+                    document.querySelector("#option4").classList.add('correct')
+                } else {
+                    document.querySelector("#option4").classList.add('incorrect')
+                }
+            }
+            document.querySelector("#option1").onclick = function() {
+                applyButtonColors();
+            }
+            document.querySelector("#option2").onclick = function() {
+                applyButtonColors();
+            }
+            document.querySelector("#option3").onclick = function() {
+                applyButtonColors();
+            }
+            document.querySelector("#option4").onclick = function() {
+                applyButtonColors();
+            }
+            async function getSummary(page) {
+                var summary = await fetch("https://en.wikipedia.org/api/rest_v1/page/summary/"+page, {
+                    headers: {
+                        "User-Agent": "RandomLinkRecieverBot/1.0 (person121314151617@gmail.com)"
+                    }
+                });
+                var summaryResult = await summary.json();
+                return summaryResult.extract;
+            }
+            // todo: if answer contains question or question contains answer, find different one
+            
+        </script>
+    </body>
+</html>

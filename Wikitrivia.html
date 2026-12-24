@@ -132,7 +132,7 @@
             }
             async function getZePage(page) {
                 // Get the contents of the article
-                var zeRandomPage = await fetch("https://en.wikipedia.org/w/rest.php/v1/page/"+page, {
+                var zeRandomPage = await fetch("https://en.wikipedia.org/w/rest.php/v1/page/"+encodeURIComponent(page), {
                     headers: {
                         "User-Agent": "RandomLinkRecieverBot/1.0 (person121314151617@gmail.com)"
                     }
@@ -151,7 +151,7 @@
             }
             async function mutateZeLink(zelink) {
                 // Get the actual name of the linked article
-                var randrand = await fetch("https://en.wikipedia.org/w/rest.php/v1/page/"+zelink, {
+                var randrand = await fetch("https://en.wikipedia.org/w/rest.php/v1/page/"+encodeURIComponent(zelink), {
                     headers: {
                         "User-Agent": "RandomLinkRecieverBot/1.0 (person121314151617@gmail.com)"
                     }
@@ -246,9 +246,9 @@
                 applyButtonColors();
             }
             async function getSummary(page) {
-                var summary = await fetch("https://en.wikipedia.org/api/rest_v1/page/summary/"+page, {
+                var summary = await fetch("https://en.wikipedia.org/api/rest_v1/page/summary/"+encodeURIComponent(page), {
                     headers: {
-                        "User-Agent": "RandomLinkRecieverBot/1.0 (person121314151617@gmail.com)"
+                        "Api-User-Agent": "RandomLinkRecieverBot/1.0 (person121314151617@gmail.com)"
                     }
                 });
                 var summaryResult = await summary.json();

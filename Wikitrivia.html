@@ -177,6 +177,7 @@
                 document.querySelector("#summarytext").innerText = zesummary;
                 console.log(zelink);
                 console.log(zebetterlink);
+                await repeatedlyCheckRandomnessUntilGoodLink();
             }
             function findLinks(pageContent) {
                 const re = /(?<=\[\[).*?(?=(?:\]\]|\|))/gm;
@@ -254,8 +255,28 @@
                 var summaryResult = await summary.json();
                 return summaryResult.extract;
             }
-            // todo: if answer contains question or question contains answer, find different one
-            
+            // if answer contains question or question contains answer, find different random article (Too easy otherwise)
+            async function chooseDifferentRandomLink() {
+                var zepage = await getZePage(document.querySelector("#zetext").innerText);
+                var zelinks = findLinks(zepage);
+                var differentLink = chooseRandomLink(zelinks);
+                var zebetterlink = await mutateZeLink(differentLink);
+                ZECORRECTANSWER = zebetterlink;
+                
+            }
+
+            async function repeatedlyCheckRandomnessUntilGoodLink() {
+                console.log(`Checking if ${ZECORRECTANSWER} is too easy...`);
+                while (ZECORRECTANSWER.toLowerCase().includes(document.querySelector("#zetext").innerText.toLowerCase()) || document.querySelector("#zetext").innerText.toLowerCase().includes(ZECORRECTANSWER.toLowerCase()) || document.querySelector("#summarytext").innerText.toLowerCase().includes(ZECORRECTANSWER.toLowerCase())) {
+                    console.log(`Too easy! Choosing a different random link...`);
+                    await chooseDifferentRandomLink();
+                }
+                console.log(`Good link found: ${ZECORRECTANSWER}`);
+                var thequestionoptions = [otherrands[0], otherrands[1], otherrands[2], ZECORRECTANSWER];
+                shuffle(thequestionoptions);
+                populateButtonNames(thequestionoptions);
+            }
+
         </script>
     </body>
 </html>
